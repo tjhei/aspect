@@ -17,6 +17,7 @@
 #include <aspect/mesh_deformation/interface.h>
 #include <aspect/geometry_model/interface.h>
 #include <deal.II/dofs/dof_tools.h>
+#include <deal.II/grid/grid_tools.h>
 
 #include <fstream>
 #include <iomanip>
@@ -73,6 +74,10 @@ namespace aspect
                     ExcMessage(diagnostic.str()));
         AssertThrow(std::abs(volume-expected[2]) < tolerance,
                     ExcMessage("ASPECT's accumulated boundary displacement does not match Landlab's cumulative deposition."));
+        const double reference_volume = GridTools::volume(this->get_triangulation(), reference_mapping);
+        const double mapped_volume = this->get_volume() - reference_volume;
+        AssertThrow(std::abs(mapped_volume-expected[2]) < tolerance,
+                    ExcMessage("The mapped ASPECT domain volume does not match Landlab's cumulative deposition."));
         previous_volume = volume;
 
         std::ostringstream output;

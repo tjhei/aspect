@@ -146,6 +146,8 @@ namespace aspect
          * supplying empty point and weight vectors. Weights must be finite
          * and nonnegative and describe the same reference-surface measure as
          * the boundary mass matrix.
+         * The mesh deformation mapping order must be at least the displacement
+         * finite element degree; the automatic mapping order satisfies this.
          * Each external node must be supplied on exactly one rank. In 2D
          * weights are lengths; in 3D they are areas. The projection preserves
          * the supplied weighted integral. Constant fields are reproduced only

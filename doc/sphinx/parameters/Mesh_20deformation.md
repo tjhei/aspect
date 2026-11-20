@@ -53,7 +53,7 @@ The FastScape manual (https://fastscape.org/fastscapelib-fortran/) provides more
 
 **Pattern:** [Anything]
 
-**Documentation:** Polynomial degree used by the MappingQEulerian object for mesh deformation. Set to &lsquo;auto&lsquo; to choose a robust default. For geometries with curved elements, the mapping order is the larger of 4 and the Stokes velocity polynomial degree. For geometries without curved elements, the mapping order is 1. Set this parameter to an integer >= 1 to explicitly enforce a mapping order. In most cases, &lsquo;auto&lsquo; is recommended. Explicit values are mainly useful for stability investigations or reproducibility studies.
+**Documentation:** Polynomial degree used by the MappingQEulerian object for mesh deformation. Set to &lsquo;auto&lsquo; to choose a robust default. For geometries with curved elements, the mapping order is the larger of 4 and the Stokes velocity polynomial degree. For geometries without curved elements, the mapping order equals the mesh deformation finite element degree (the Stokes velocity polynomial degree). Set this parameter to an integer >= 1 to explicitly enforce a mapping order. In most cases, &lsquo;auto&lsquo; is recommended. Explicit values are mainly useful for stability investigations or reproducibility studies.
 ::::
 
 ::::{dropdown} __Parameter:__ {ref}`Number of initial mesh deformation substeps<parameters:Mesh_20deformation/Number_20of_20initial_20mesh_20deformation_20substeps>`

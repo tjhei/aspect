@@ -354,6 +354,17 @@ namespace aspect
         get_mesh_deformation_dof_handler () const;
 
         /**
+         * Return the polynomial degree to use for the mesh mapping.
+         *
+         * If the parameter ``Mesh deformation mapping order'' is set to
+         * ``auto'', this function chooses an order based on the geometry and
+         * mesh deformation finite element degree. Otherwise, it returns the
+         * user-provided explicit value.
+         */
+        unsigned int get_mapping_degree () const;
+
+
+        /**
          * Go through the list of all mesh deformation objects that have been selected
          * in the input file (and are consequently currently active) and return
          * true if one of them has the desired type specified by the template
@@ -465,16 +476,6 @@ namespace aspect
          * the current displacement vector based on the solution.
          */
         void compute_mesh_displacements_gmg ();
-
-        /**
-         * Return the polynomial degree to use for the mesh mapping.
-         *
-         * If the parameter ``Mesh deformation mapping order'' is set to
-         * ``auto'', this function chooses an order based on the geometry and
-         * mesh deformation finite element degree. Otherwise, it returns the
-         * user-provided explicit value.
-         */
-        unsigned int get_mapping_degree () const;
 
         /**
          * Compute mesh displacements using GMG solver

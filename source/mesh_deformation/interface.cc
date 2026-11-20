@@ -395,7 +395,8 @@ namespace aspect
                            "Polynomial degree used by the MappingQEulerian object for mesh deformation. "
                            "Set to `auto` to choose a robust default. For geometries with curved elements, "
                            "the mapping order is the larger of 4 and the Stokes velocity polynomial degree. For geometries "
-                           "without curved elements, the mapping order is 1. "
+                           "without curved elements, the mapping order equals the mesh deformation finite element degree "
+                           "(the Stokes velocity polynomial degree). "
                            "Set this parameter to an integer >= 1 to explicitly enforce a mapping order. "
                            "In most cases, `auto` is recommended. Explicit values are mainly useful for "
                            "stability investigations or reproducibility studies.");
@@ -2247,7 +2248,7 @@ namespace aspect
           if (geometry_has_curved_elements)
             return std::max(4u, mesh_deformation_fe.degree);
 
-          return 1u;
+          return mesh_deformation_fe.degree;
         }
       else
         {

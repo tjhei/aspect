@@ -127,6 +127,12 @@ namespace aspect
                   ExcMessage("Dual weights must match the points and be finite and nonnegative."));
       AssertThrow(!weighted || !this->get_geometry_model().has_curved_elements(),
                   ExcMessage("Weighted transfer on curved reference meshes has not yet been validated."));
+      const auto &mesh_deformation = this->get_mesh_deformation_handler();
+      AssertThrow(!weighted || mesh_deformation.get_mapping_degree() >=
+                  mesh_deformation.get_mesh_deformation_dof_handler().get_fe().degree,
+                  ExcMessage("Weighted surface transfer requires a mesh deformation mapping order "
+                             "at least as high as the displacement finite element degree. "
+                             "Use 'Mesh deformation mapping order = auto' or a sufficiently high explicit order."));
       this->evaluation_points = evaluation_points;
       this->dual_weights = dual_weights;
       this->weighted_transfer = weighted;
