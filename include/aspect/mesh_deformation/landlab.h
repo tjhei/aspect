@@ -35,7 +35,7 @@ namespace aspect
      * A script can optionally implement get_grid_weights(dim),
      * returning a one-dimensional float64 NumPy array in grid-node order.
      * Supplying these nodal dual areas (lengths in 2D) selects a weighted
-     * boundary mass projection for both initial topography and subsequent
+     * fit with an explicit integral constraint for both initial topography and subsequent
      * velocities. Scripts without this function use nearest-point transfer.
      *
      * @ingroup MeshDeformation

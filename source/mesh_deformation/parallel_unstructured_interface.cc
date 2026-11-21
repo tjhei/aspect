@@ -440,9 +440,16 @@ namespace aspect
             constraints.add_entries_local_to_global(indices, sparsity, false);
           }
       SparsityTools::distribute_sparsity_pattern(sparsity, owned, comm, locally_relevant);
-      LinearAlgebra::SparseMatrix mass;
-      mass.reinit(owned, sparsity, comm);
+      LinearAlgebra::SparseMatrix reference_mass, fit_matrix;
+      reference_mass.reinit(owned, sparsity, comm);
+      fit_matrix.reinit(owned, sparsity, comm);
       LinearAlgebra::Vector rhs(owned, comm), solution(owned, comm);
+      std::array<LinearAlgebra::Vector,dim> moments, responses;
+      for (unsigned int c=0; c<dim; ++c)
+        {
+          moments[c].reinit(owned, comm);
+          responses[c].reinit(owned, comm);
+        }
       const MappingQ<dim> mapping(1);
       FEFaceValues<dim> face_values(mapping, dofs.get_fe(), QGauss<dim-1>(dofs.get_fe().degree+1),
                                     update_values | update_JxW_values);
@@ -460,24 +467,48 @@ namespace aspect
                   indices.push_back(numbering.at(cell_indices[i]));
                 }
             FullMatrix<double> local_mass(indices.size(), indices.size());
+            std::array<Vector<double>,dim> local_moments;
+            for (auto &moment : local_moments)
+              moment.reinit(indices.size());
             for (const unsigned int face : cell->face_indices())
               if (cell->face(face)->at_boundary() && boundary_ids.count(cell->face(face)->boundary_id()))
                 {
                   face_values.reinit(cell, face);
                   for (unsigned int q=0; q<face_values.n_quadrature_points; ++q)
                     for (unsigned int i=0; i<indices.size(); ++i)
-                      for (unsigned int j=0; j<indices.size(); ++j)
-                        local_mass(i,j) += face_values[vector].value(local_indices[i],q) *
-                                           face_values[vector].value(local_indices[j],q) * face_values.JxW(q);
+                      {
+                        const auto phi_i = face_values[vector].value(local_indices[i],q);
+                        for (unsigned int c=0; c<dim; ++c)
+                          local_moments[c][i] += phi_i[c]*face_values.JxW(q);
+                        for (unsigned int j=0; j<indices.size(); ++j)
+                          local_mass(i,j) += phi_i * face_values[vector].value(local_indices[j],q) * face_values.JxW(q);
+                      }
                 }
-            constraints.distribute_local_to_global(local_mass, indices, mass);
+            constraints.distribute_local_to_global(local_mass, indices, reference_mass);
+            for (unsigned int c=0; c<dim; ++c)
+              constraints.distribute_local_to_global(local_moments[c], indices, moments[c]);
           }
-      mass.compress(VectorOperation::add);
+      reference_mass.compress(VectorOperation::add);
+      for (auto &moment : moments)
+        moment.compress(VectorOperation::add);
 
-      std::vector<Tensor<1,dim>> weighted(values);
+      // Send both weighted values and weights to the owning cells, so the
+      // sampled mass and right-hand side use exactly the same quadrature.
+      std::vector<Tensor<1,dim+1>> weighted(values.size());
+      Tensor<1,dim> local_integral;
       for (unsigned int q=0; q<values.size(); ++q)
-        weighted[q] *= dual_weights[q];
-      const auto assemble = [&](const ArrayView<const Tensor<1,dim>> &data,
+        {
+          for (unsigned int c=0; c<dim; ++c)
+            {
+              weighted[q][c] = dual_weights[q]*values[q][c];
+              local_integral[c] += weighted[q][c];
+            }
+          weighted[q][dim] = dual_weights[q];
+        }
+      Tensor<1,dim> integral;
+      for (unsigned int c=0; c<dim; ++c)
+        integral[c] = Utilities::MPI::sum(local_integral[c], comm);
+      const auto assemble = [&](const ArrayView<const Tensor<1,dim+1>> &data,
                                 const typename Utilities::MPI::RemotePointEvaluation<dim>::CellData &cells)
       {
         for (const auto c : cells.cell_indices())
@@ -498,6 +529,7 @@ namespace aspect
                   local_indices.push_back(i);
                 }
             Vector<double> local_rhs(indices.size());
+            FullMatrix<double> local_fit(indices.size(), indices.size());
             for (unsigned int q=0; q<points.size(); ++q)
               {
                 bool on_boundary = false;
@@ -506,18 +538,59 @@ namespace aspect
                     on_boundary = on_boundary || std::abs(points[q][face/2] - double(face%2)) < 1e-8;
                 AssertThrow(on_boundary, ExcMessage("A weighted point is not on the projection boundary."));
                 for (unsigned int i=0; i<indices.size(); ++i)
-                  local_rhs[i] += fe_values[vector].value(local_indices[i],q) * local_values[q];
+                  {
+                    const auto phi_i = fe_values[vector].value(local_indices[i],q);
+                    for (unsigned int c=0; c<dim; ++c)
+                      local_rhs[i] += phi_i[c]*local_values[q][c];
+                    for (unsigned int j=0; j<indices.size(); ++j)
+                      local_fit(i,j) += local_values[q][dim] * phi_i * fe_values[vector].value(local_indices[j],q);
+                  }
               }
+            constraints.distribute_local_to_global(local_fit, indices, fit_matrix);
             constraints.distribute_local_to_global(local_rhs, indices, rhs);
           }
       };
-      remote_point_evaluator->template process_and_evaluate<Tensor<1,dim>,1>(weighted, assemble, true);
+      remote_point_evaluator->template process_and_evaluate<Tensor<1,dim+1>,1>(weighted, assemble, true);
       rhs.compress(VectorOperation::add);
+      fit_matrix.compress(VectorOperation::add);
+
+      // A sampled mass matrix may be rank deficient when there are too few
+      // points. Regularize towards the old reference-mass projection u_ref:
+      //   (C + epsilon M) u = b + epsilon M u_ref = (1+epsilon) b.
+      // This keeps the system positive definite, while perturbing resolved
+      // fits only slightly. In particular, consistently integrated constants
+      // and affine functions are unchanged.
+      const double regularization = 1e-8;
+      fit_matrix.add(regularization, reference_mass);
+      rhs *= 1. + regularization;
       LinearAlgebra::PreconditionJacobi preconditioner;
-      preconditioner.initialize(mass);
-      SolverControl control(5*n, 1e-12*rhs.l2_norm());
-      SolverCG<LinearAlgebra::Vector> solver(control);
-      solver.solve(mass, solution, rhs, preconditioner);
+      preconditioner.initialize(fit_matrix);
+      const auto solve = [&](const LinearAlgebra::Vector &right_hand_side,
+                             LinearAlgebra::Vector &output)
+      {
+        SolverControl control(10*n, 1e-12*right_hand_side.l2_norm());
+        SolverCG<LinearAlgebra::Vector> solver(control);
+        solver.solve(fit_matrix, output, right_hand_side, preconditioner);
+      };
+      solve(rhs, solution);
+
+      // Enforce the physical reference-surface integral, not merely the
+      // sampled integral. Solve the small Schur complement for one constraint
+      // per vector component, without introducing volume or multiplier rows
+      // into the distributed boundary system.
+      FullMatrix<double> schur(dim, dim);
+      Vector<double> defect(dim), multiplier(dim);
+      for (unsigned int c=0; c<dim; ++c)
+        {
+          solve(moments[c], responses[c]);
+          defect[c] = moments[c]*solution - integral[c];
+          for (unsigned int d=0; d<dim; ++d)
+            schur(d,c) = moments[d]*responses[c];
+        }
+      schur.gauss_jordan();
+      schur.vmult(multiplier, defect);
+      for (unsigned int c=0; c<dim; ++c)
+        solution.add(-multiplier[c], responses[c]);
       constraints.distribute(solution);
       LinearAlgebra::Vector result(dofs.locally_owned_dofs(), comm);
       for (const auto index : owned_boundary)

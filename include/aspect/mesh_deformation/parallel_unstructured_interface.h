@@ -150,8 +150,12 @@ namespace aspect
          * finite element degree; the automatic mapping order satisfies this.
          * Each external node must be supplied on exactly one rank. In 2D
          * weights are lengths; in 3D they are areas. The projection preserves
-         * the supplied weighted integral. Constant fields are reproduced only
-         * when the nodal weights integrate the boundary basis consistently.
+         * the supplied weighted integral through an explicit reference-surface
+         * integral constraint. Both the fitting matrix and right-hand side use
+         * the supplied nodal quadrature, avoiding alternating nodal modes from
+         * inconsistent quadrature. A small reference-mass regularization keeps
+         * the fit well posed for under-sampled point sets. Exact reproduction
+         * of constants also requires matching total nodal and boundary measures.
          */
         void
         set_evaluation_points_with_weights (const std::vector<Point<dim>> &evaluation_points,
@@ -171,7 +175,7 @@ namespace aspect
          * Interpolate from velocities given in the evaluation points
          * to ASPECT velocities on the surface in form of a finite
          * element field. If weighted_transfer is true, this computes the
-         * boundary mass projection on the undeformed surface; otherwise it
+         * constrained weighted fit on the undeformed surface; otherwise it
          * copies velocities from the nearest evaluation points.
          *
          * The @p velocities, which are typically vertical, were previously
@@ -200,7 +204,7 @@ namespace aspect
         /** Nodal measures for conservative reference-surface transfer. */
         std::vector<double> dual_weights;
 
-        /** Project an external field onto the reduced boundary trace space. */
+        /** Fit an external field in the reduced trace space, preserving its integral. */
         LinearAlgebra::Vector
         project_external_vector_field (const std::vector<Tensor<1,dim>> &values) const;
 
