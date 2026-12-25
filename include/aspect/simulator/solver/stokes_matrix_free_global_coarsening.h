@@ -256,6 +256,12 @@ namespace aspect
        */
       MGLevelObject<MatrixFreeStokesOperators::OperatorCellData<dim, GMGNumberType>> level_cell_data;
 
+      using MemorySpace = dealii::MemorySpace::Host;
+      using VectorType = dealii::LinearAlgebra::distributed::Vector<double, MemorySpace>;
+      using BlockVectorType = dealii::LinearAlgebra::distributed::BlockVector<double, MemorySpace>;
+      using MGVectorType = dealii::LinearAlgebra::distributed::Vector<GMGNumberType, MemorySpace>;
+      using TransferType = GCMGTransferType<dim, GMGNumberType>;
+
       using StokesMatrixType = MatrixFreeStokesOperators::StokesOperator<dim,velocity_degree,double>;
       using SchurComplementMatrixType = MatrixFreeStokesOperators::MassMatrixOperator<dim,velocity_degree-1,double>;
       using ABlockMatrixType = MatrixFreeStokesOperators::ABlockOperator<dim,velocity_degree,double>;
@@ -303,10 +309,10 @@ namespace aspect
       MGLevelObject<AffineConstraints<double>> constraints_v;
       MGLevelObject<AffineConstraints<double>> constraints_p;
 
-      MGLevelObject<MGTwoLevelTransfer<dim, dealii::LinearAlgebra::distributed::Vector<GMGNumberType>>> transfers_v;
-      MGLevelObject<MGTwoLevelTransfer<dim, dealii::LinearAlgebra::distributed::Vector<GMGNumberType>>> transfers_p;
-      std::unique_ptr<GCMGTransferType<dim,GMGNumberType>> mg_transfer_A_block;
-      std::unique_ptr<GCMGTransferType<dim,GMGNumberType>> mg_transfer_Schur_complement;
+      MGLevelObject<MGTwoLevelTransfer<dim, MGVectorType>> transfers_v;
+      MGLevelObject<MGTwoLevelTransfer<dim, MGVectorType>> transfers_p;
+      std::unique_ptr<TransferType> mg_transfer_A_block;
+      std::unique_ptr<TransferType> mg_transfer_Schur_complement;
   };
 }
 

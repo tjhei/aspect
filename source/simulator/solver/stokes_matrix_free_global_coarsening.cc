@@ -322,8 +322,8 @@ namespace aspect
 
     const bool is_compressible = this->get_material_model().is_compressible();
 
-    dealii::LinearAlgebra::distributed::BlockVector<double> rhs_correction(2);
-    dealii::LinearAlgebra::distributed::BlockVector<double> u0(2);
+    BlockVectorType rhs_correction(2);
+    BlockVectorType u0(2);
 
     stokes_matrix.initialize_dof_vector(rhs_correction);
     stokes_matrix.initialize_dof_vector(u0);
@@ -460,14 +460,11 @@ namespace aspect
   {
     StokesSolver::SolverOutputs outputs;
 
-    // Below we define all the objects needed to build the GMG preconditioner:
-    using VectorType = dealii::LinearAlgebra::distributed::Vector<GMGNumberType>;
-
     // ABlock GMG Smoother: Chebyshev, degree 4. Parameter values were chosen
     // by trial and error. We use a more powerful version of the smoother on the
     // coarsest level than on the other levels.
-    using ASmootherType = PreconditionChebyshev<GMGABlockMatrixType,VectorType>;
-    mg::SmootherRelaxation<ASmootherType, VectorType>
+    using ASmootherType = PreconditionChebyshev<GMGABlockMatrixType,MGVectorType>;
+    mg::SmootherRelaxation<ASmootherType, MGVectorType>
     mg_smoother_A;
     {
       MGLevelObject<typename ASmootherType::AdditionalData> smoother_data_A;
@@ -494,8 +491,8 @@ namespace aspect
     // Schur complement matrix GMG Smoother: Chebyshev, degree 4. Parameter values
     // were chosen by trial and error. We use a more powerful version of the smoother
     // on the coarsest level than on the other levels.
-    using MSmootherType = PreconditionChebyshev<GMGSchurComplementMatrixType,VectorType>;
-    mg::SmootherRelaxation<MSmootherType, VectorType>
+    using MSmootherType = PreconditionChebyshev<GMGSchurComplementMatrixType,MGVectorType>;
+    mg::SmootherRelaxation<MSmootherType, MGVectorType>
     mg_smoother_Schur(4);
     {
       MGLevelObject<typename MSmootherType::AdditionalData> smoother_data_Schur;
@@ -534,8 +531,8 @@ namespace aspect
     //       timing block (as is currently the case).
     for (unsigned int level = min_level; level<=max_level; ++level)
       {
-        VectorType temp_velocity;
-        VectorType temp_pressure;
+        MGVectorType temp_velocity;
+        MGVectorType temp_pressure;
         mg_matrices_A_block[level].initialize_dof_vector(temp_velocity);
         mg_matrices_Schur_complement[level].initialize_dof_vector(temp_pressure);
 
@@ -553,9 +550,9 @@ namespace aspect
     // Set up AMG only when it is selected as the velocity coarse solver.
     LinearAlgebra::SparseMatrix coarse_matrix_A;
     LinearAlgebra::PreconditionAMG amg_A;
-    MGCoarseGridApplySmoother<VectorType> coarse_chebyshev_A;
-    std::unique_ptr<MGCoarseGridApplyAMG<VectorType>> coarse_amg_A;
-    MGCoarseGridBase<VectorType> *mg_coarse_A;
+    MGCoarseGridApplySmoother<MGVectorType> coarse_chebyshev_A;
+    std::unique_ptr<MGCoarseGridApplyAMG<MGVectorType>> coarse_amg_A;
+    MGCoarseGridBase<MGVectorType> *mg_coarse_A;
     if (velocity_coarse_solver == VelocityCoarseSolver::chebyshev)
       {
         coarse_chebyshev_A.initialize(mg_smoother_A);
@@ -585,13 +582,13 @@ namespace aspect
 
         mg_matrices_A_block[min_level].assemble_system_matrix(coarse_matrix_A);
         amg_A.initialize(coarse_matrix_A, amg_data);
-        coarse_amg_A = std::make_unique<MGCoarseGridApplyAMG<VectorType>>(
+        coarse_amg_A = std::make_unique<MGCoarseGridApplyAMG<MGVectorType>>(
                          coarse_matrix_A, amg_A, dofhandlers_v[min_level].locally_owned_dofs(),
                          this->get_mpi_communicator(), velocity_coarse_solver == VelocityCoarseSolver::cg_amg);
         mg_coarse_A = coarse_amg_A.get();
       }
 
-    MGCoarseGridApplySmoother<VectorType> mg_coarse_Schur;
+    MGCoarseGridApplySmoother<MGVectorType> mg_coarse_Schur;
     mg_coarse_Schur.initialize(mg_smoother_Schur);
 
 
@@ -608,26 +605,26 @@ namespace aspect
       }
 
     // MG Matrix
-    mg::Matrix<VectorType> mg_matrix_A(mg_matrices_A_block);
-    mg::Matrix<VectorType> mg_matrix_Schur(mg_matrices_Schur_complement);
+    mg::Matrix<MGVectorType> mg_matrix_A(mg_matrices_A_block);
+    mg::Matrix<MGVectorType> mg_matrix_Schur(mg_matrices_Schur_complement);
 
     // MG object
-    Multigrid<VectorType> mg_A(mg_matrix_A,
-                               *mg_coarse_A,
-                               *mg_transfer_A_block,
-                               mg_smoother_A,
-                               mg_smoother_A,
-                               min_level, max_level);
+    Multigrid<MGVectorType> mg_A(mg_matrix_A,
+                                 *mg_coarse_A,
+                                 *mg_transfer_A_block,
+                                 mg_smoother_A,
+                                 mg_smoother_A,
+                                 min_level, max_level);
 
-    Multigrid<VectorType> mg_Schur(mg_matrix_Schur,
-                                   mg_coarse_Schur,
-                                   *mg_transfer_Schur_complement,
-                                   mg_smoother_Schur,
-                                   mg_smoother_Schur,
-                                   min_level, max_level);
+    Multigrid<MGVectorType> mg_Schur(mg_matrix_Schur,
+                                     mg_coarse_Schur,
+                                     *mg_transfer_Schur_complement,
+                                     mg_smoother_Schur,
+                                     mg_smoother_Schur,
+                                     min_level, max_level);
 
     // GMG Preconditioner for ABlock and Schur complement
-    using GMGPreconditioner = PreconditionMG<dim, VectorType, GCMGTransferType<dim,double>>;
+    using GMGPreconditioner = PreconditionMG<dim, MGVectorType, TransferType>;
     GMGPreconditioner prec_A(dofhandlers_v.back(), mg_A, *mg_transfer_A_block);
     GMGPreconditioner prec_Schur(dofhandlers_p.back(), mg_Schur, *mg_transfer_Schur_complement);
 
@@ -703,9 +700,9 @@ namespace aspect
         // is solved one time too many in the case of a nonlinear Picard solver.
 
         // We must copy between Trilinos/dealii vector types
-        dealii::LinearAlgebra::distributed::BlockVector<double> solution_copy(2);
-        dealii::LinearAlgebra::distributed::BlockVector<double> initial_copy(2);
-        dealii::LinearAlgebra::distributed::BlockVector<double> rhs_copy(2);
+        BlockVectorType solution_copy(2);
+        BlockVectorType initial_copy(2);
+        BlockVectorType rhs_copy(2);
 
         stokes_matrix.initialize_dof_vector(solution_copy);
         stokes_matrix.initialize_dof_vector(initial_copy);
@@ -761,8 +758,8 @@ namespace aspect
     distributed_stokes_solution = linearized_stokes_initial_guess;
 
     // Again, copy solution and rhs vectors to solve with matrix-free operators
-    dealii::LinearAlgebra::distributed::BlockVector<double> solution_copy(2);
-    dealii::LinearAlgebra::distributed::BlockVector<double> rhs_copy(2);
+    BlockVectorType solution_copy(2);
+    BlockVectorType rhs_copy(2);
 
     stokes_matrix.initialize_dof_vector(solution_copy);
     stokes_matrix.initialize_dof_vector(rhs_copy);
@@ -809,18 +806,18 @@ namespace aspect
                                   /*do_solve_Schur*/ true,
                                   this->get_parameters().linear_solver_S_block_tolerance);
     const internal::BlockSchurPreconditioner<internal::InverseVelocityBlock<GMGPreconditioner,VectorType,ABlockMatrixType>,
-          SchurApproximationType,BTBlockOperatorType, dealii::LinearAlgebra::distributed::BlockVector<double>>
+          SchurApproximationType,BTBlockOperatorType, BlockVectorType>
           preconditioner_cheap (inverse_velocity_block_cheap,
                                 schur_approximation_cheap,
                                 BT_block);
 
     const internal::BlockSchurPreconditioner<internal::InverseVelocityBlock<GMGPreconditioner,VectorType,ABlockMatrixType>,
-          SchurApproximationType, BTBlockOperatorType, dealii::LinearAlgebra::distributed::BlockVector<double>>
+          SchurApproximationType, BTBlockOperatorType, BlockVectorType>
           preconditioner_expensive (inverse_velocity_block_expensive,
                                     schur_approximation_expensive,
                                     BT_block);
 
-    PrimitiveVectorMemory<dealii::LinearAlgebra::distributed::BlockVector<double>> mem;
+    PrimitiveVectorMemory<BlockVectorType> mem;
 
     // Time vmult of different matrix-free operators, solver IDR with the cheap preconditioner, and
     // solver GMRES with the cheap preconditioner. Each timing is repeated 10 times, and the
@@ -861,8 +858,8 @@ namespace aspect
 
         // stokes vmult
         {
-          dealii::LinearAlgebra::distributed::BlockVector<double> tmp_dst = solution_copy;
-          dealii::LinearAlgebra::distributed::BlockVector<double> tmp_src = rhs_copy;
+          BlockVectorType tmp_dst = solution_copy;
+          BlockVectorType tmp_src = rhs_copy;
           time_this("stokes_vmult", 10,
                     [&] ()
           {
@@ -877,8 +874,8 @@ namespace aspect
 
         // stokes preconditioner
         {
-          dealii::LinearAlgebra::distributed::BlockVector<double> tmp_dst = solution_copy;
-          dealii::LinearAlgebra::distributed::BlockVector<double> tmp_src = rhs_copy;
+          BlockVectorType tmp_dst = solution_copy;
+          BlockVectorType tmp_src = rhs_copy;
           time_this("stokes_preconditioner", 1,
                     [&] ()
           {
@@ -892,8 +889,8 @@ namespace aspect
         }
         // A preconditioner
         {
-          dealii::LinearAlgebra::distributed::BlockVector<double> tmp_dst = solution_copy;
-          dealii::LinearAlgebra::distributed::BlockVector<double> tmp_src = rhs_copy;
+          BlockVectorType tmp_dst = solution_copy;
+          BlockVectorType tmp_src = rhs_copy;
           time_this("A_preconditioner", 1,
                     [&] ()
           {
@@ -907,8 +904,8 @@ namespace aspect
         }
         // S preconditioner
         {
-          dealii::LinearAlgebra::distributed::BlockVector<double> tmp_dst = solution_copy;
-          dealii::LinearAlgebra::distributed::BlockVector<double> tmp_src = rhs_copy;
+          BlockVectorType tmp_dst = solution_copy;
+          BlockVectorType tmp_src = rhs_copy;
           time_this("S_preconditioner", 5,
                     [&] ()
           {
@@ -925,14 +922,14 @@ namespace aspect
           // hard-code the number of iterations here to always do cheap iterations
           SolverControl solver_control_cheap (1000, solver_tolerance, true);
 
-          dealii::LinearAlgebra::distributed::BlockVector<double> tmp_dst = solution_copy;
-          dealii::LinearAlgebra::distributed::BlockVector<double> tmp_src = rhs_copy;
+          BlockVectorType tmp_dst = solution_copy;
+          BlockVectorType tmp_src = rhs_copy;
           time_this("Stokes_solve_cheap_idr", 1,
                     [&]
           {
-            SolverIDR<dealii::LinearAlgebra::distributed::BlockVector<double>>
+            SolverIDR<BlockVectorType>
             solver(solver_control_cheap, mem,
-            SolverIDR<dealii::LinearAlgebra::distributed::BlockVector<double>>::
+            SolverIDR<BlockVectorType>::
             AdditionalData(this->get_parameters().idr_s_parameter));
 
             solver.solve (stokes_matrix,
@@ -949,9 +946,9 @@ namespace aspect
           time_this("Stokes_solve_cheap_gmres", 1,
                     [&]
           {
-            SolverGMRES<dealii::LinearAlgebra::distributed::BlockVector<double>>
+            SolverGMRES<BlockVectorType>
             solver(solver_control_cheap, mem,
-            SolverGMRES<dealii::LinearAlgebra::distributed::BlockVector<double>>::
+            SolverGMRES<BlockVectorType>::
             AdditionalData(this->get_parameters().stokes_gmres_restart_length+2,
             true));
 
@@ -985,9 +982,9 @@ namespace aspect
         // instead of requiring FGMRES, greatly lowing the memory requirement of the solver.
         if (this->get_parameters().stokes_krylov_type == Parameters<dim>::StokesKrylovType::gmres)
           {
-            SolverGMRES<dealii::LinearAlgebra::distributed::BlockVector<double>>
+            SolverGMRES<BlockVectorType>
             solver(solver_control_cheap, mem,
-                   SolverGMRES<dealii::LinearAlgebra::distributed::BlockVector<double>>::
+                   SolverGMRES<BlockVectorType>::
                    AdditionalData(this->get_parameters().stokes_gmres_restart_length+2,
                                   true));
 
@@ -998,9 +995,9 @@ namespace aspect
           }
         else if (this->get_parameters().stokes_krylov_type == Parameters<dim>::StokesKrylovType::idr_s)
           {
-            SolverIDR<dealii::LinearAlgebra::distributed::BlockVector<double>>
+            SolverIDR<BlockVectorType>
             solver(solver_control_cheap, mem,
-                   SolverIDR<dealii::LinearAlgebra::distributed::BlockVector<double>>::
+                   SolverIDR<BlockVectorType>::
                    AdditionalData(this->get_parameters().idr_s_parameter));
 
             solver.solve (stokes_matrix,
@@ -1039,9 +1036,9 @@ namespace aspect
                                                           this->get_parameters().stokes_gmres_restart_length :
                                                           std::max(this->get_parameters().stokes_gmres_restart_length, 100U));
 
-        SolverFGMRES<dealii::LinearAlgebra::distributed::BlockVector<double>>
+        SolverFGMRES<BlockVectorType>
         solver(solver_control_expensive, mem,
-               SolverFGMRES<dealii::LinearAlgebra::distributed::BlockVector<double>>::
+               SolverFGMRES<BlockVectorType>::
                AdditionalData(number_of_temporary_vectors));
 
         try
@@ -1441,12 +1438,12 @@ namespace aspect
                                   constraints_p[l]);
       }
 
-    mg_transfer_A_block = std::make_unique<GCMGTransferType<dim,GMGNumberType>>(transfers_v, [&](const auto l, auto &vec)
+    mg_transfer_A_block = std::make_unique<TransferType>(transfers_v, [&](const auto l, auto &vec)
     {
       mg_matrices_A_block[l].initialize_dof_vector(vec);
     });
 
-    mg_transfer_Schur_complement = std::make_unique<GCMGTransferType<dim,GMGNumberType>>(transfers_p, [&](const auto l, auto &vec)
+    mg_transfer_Schur_complement = std::make_unique<TransferType>(transfers_p, [&](const auto l, auto &vec)
     {
       mg_matrices_Schur_complement[l].initialize_dof_vector(vec);
     });
