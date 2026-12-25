@@ -97,9 +97,9 @@ namespace aspect
 
 
 
-  template <int dim, int velocity_degree>
+  template <int dim, int velocity_degree, typename Backend>
   void
-  StokesMatrixFreeHandlerGlobalCoarseningImplementation<dim, velocity_degree>::declare_parameters(ParameterHandler &prm)
+  StokesMatrixFreeHandlerGlobalCoarseningImplementation<dim, velocity_degree, Backend>::declare_parameters(ParameterHandler &prm)
   {
     prm.enter_subsection ("Solver parameters");
     prm.enter_subsection ("Matrix Free");
@@ -133,8 +133,8 @@ namespace aspect
 
 
 
-  template <int dim, int velocity_degree>
-  void StokesMatrixFreeHandlerGlobalCoarseningImplementation<dim,velocity_degree>::parse_parameters(ParameterHandler &prm)
+  template <int dim, int velocity_degree, typename Backend>
+  void StokesMatrixFreeHandlerGlobalCoarseningImplementation<dim, velocity_degree, Backend>::parse_parameters(ParameterHandler &prm)
   {
     prm.enter_subsection ("Solver parameters");
     prm.enter_subsection ("Matrix Free");
@@ -158,8 +158,8 @@ namespace aspect
 
 
 
-  template <int dim, int velocity_degree>
-  StokesMatrixFreeHandlerGlobalCoarseningImplementation<dim, velocity_degree>::StokesMatrixFreeHandlerGlobalCoarseningImplementation (Simulator<dim> &/*simulator*/, const Parameters<dim> &parameters)
+  template <int dim, int velocity_degree, typename Backend>
+  StokesMatrixFreeHandlerGlobalCoarseningImplementation<dim, velocity_degree, Backend>::StokesMatrixFreeHandlerGlobalCoarseningImplementation (Simulator<dim> &/*simulator*/, const Parameters<dim> &parameters)
     :
     fe_v (FE_Q<dim>(parameters.stokes_velocity_degree), dim),
     fe_p (FE_Q<dim>(parameters.stokes_velocity_degree-1), 1),
@@ -180,9 +180,9 @@ namespace aspect
 
 
 
-  template <int dim, int velocity_degree>
+  template <int dim, int velocity_degree, typename Backend>
   void
-  StokesMatrixFreeHandlerGlobalCoarseningImplementation<dim, velocity_degree>::initialize ()
+  StokesMatrixFreeHandlerGlobalCoarseningImplementation<dim, velocity_degree, Backend>::initialize ()
   {
     CitationInfo::add("mf");
 
@@ -205,17 +205,17 @@ namespace aspect
 
 
 
-  template <int dim, int velocity_degree>
+  template <int dim, int velocity_degree, typename Backend>
   std::string
-  StokesMatrixFreeHandlerGlobalCoarseningImplementation<dim, velocity_degree>::name () const
+  StokesMatrixFreeHandlerGlobalCoarseningImplementation<dim, velocity_degree, Backend>::name () const
   {
     return "GMG-GC";
   }
 
 
 
-  template <int dim, int velocity_degree>
-  void StokesMatrixFreeHandlerGlobalCoarseningImplementation<dim, velocity_degree>::assemble (LinearAlgebra::BlockVector &system_rhs)
+  template <int dim, int velocity_degree, typename Backend>
+  void StokesMatrixFreeHandlerGlobalCoarseningImplementation<dim, velocity_degree, Backend>::assemble (LinearAlgebra::BlockVector &system_rhs)
   {
     if (this->get_parameters().mesh_deformation_enabled)
       {
@@ -234,8 +234,8 @@ namespace aspect
 
 
 
-  template <int dim, int velocity_degree>
-  void StokesMatrixFreeHandlerGlobalCoarseningImplementation<dim, velocity_degree>::evaluate_material_model ()
+  template <int dim, int velocity_degree, typename Backend>
+  void StokesMatrixFreeHandlerGlobalCoarseningImplementation<dim, velocity_degree, Backend>::evaluate_material_model ()
   {
     const auto &dof_handler_projection = dofhandlers_projection.back();
 
@@ -285,9 +285,9 @@ namespace aspect
 
 
 
-  template <int dim, int velocity_degree>
+  template <int dim, int velocity_degree, typename Backend>
   void
-  StokesMatrixFreeHandlerGlobalCoarseningImplementation<dim, velocity_degree>::interpolate_viscosity_to_levels(
+  StokesMatrixFreeHandlerGlobalCoarseningImplementation<dim, velocity_degree, Backend>::interpolate_viscosity_to_levels(
     const dealii::LinearAlgebra::distributed::Vector<double> &active_viscosity_vector,
     MGLevelObject<dealii::LinearAlgebra::distributed::Vector<GMGNumberType>> &level_viscosity_vector)
   {
@@ -314,8 +314,8 @@ namespace aspect
 
 
 
-  template <int dim, int velocity_degree>
-  void StokesMatrixFreeHandlerGlobalCoarseningImplementation<dim, velocity_degree>::correct_stokes_rhs(LinearAlgebra::BlockVector &system_rhs)
+  template <int dim, int velocity_degree, typename Backend>
+  void StokesMatrixFreeHandlerGlobalCoarseningImplementation<dim, velocity_degree, Backend>::correct_stokes_rhs(LinearAlgebra::BlockVector &system_rhs)
   {
     // We never include Newton terms in step 0 and after that we solve with zero boundary conditions.
     // Therefore, we don't need to include Newton terms here.
@@ -450,9 +450,9 @@ namespace aspect
 
 
 
-  template <int dim, int velocity_degree>
+  template <int dim, int velocity_degree, typename Backend>
   StokesSolver::SolverOutputs
-  StokesMatrixFreeHandlerGlobalCoarseningImplementation<dim,velocity_degree>::solve(const LinearAlgebra::BlockSparseMatrix &/*system_matrix*/,
+  StokesMatrixFreeHandlerGlobalCoarseningImplementation<dim, velocity_degree, Backend>::solve(const LinearAlgebra::BlockSparseMatrix &/*system_matrix*/,
       const LinearAlgebra::BlockVector &system_rhs,
       const bool solve_newton_system,
       const double last_pressure_normalization_adjustment,
@@ -929,8 +929,7 @@ namespace aspect
           {
             SolverIDR<BlockVectorType>
             solver(solver_control_cheap, mem,
-            SolverIDR<BlockVectorType>::
-            AdditionalData(this->get_parameters().idr_s_parameter));
+            typename SolverIDR<BlockVectorType>::AdditionalData(this->get_parameters().idr_s_parameter));
 
             solver.solve (stokes_matrix,
             tmp_dst,
@@ -948,8 +947,7 @@ namespace aspect
           {
             SolverGMRES<BlockVectorType>
             solver(solver_control_cheap, mem,
-            SolverGMRES<BlockVectorType>::
-            AdditionalData(this->get_parameters().stokes_gmres_restart_length+2,
+            typename SolverGMRES<BlockVectorType>::AdditionalData(this->get_parameters().stokes_gmres_restart_length+2,
             true));
 
             solver.solve (stokes_matrix,
@@ -984,9 +982,8 @@ namespace aspect
           {
             SolverGMRES<BlockVectorType>
             solver(solver_control_cheap, mem,
-                   SolverGMRES<BlockVectorType>::
-                   AdditionalData(this->get_parameters().stokes_gmres_restart_length+2,
-                                  true));
+                   typename SolverGMRES<BlockVectorType>::AdditionalData(this->get_parameters().stokes_gmres_restart_length+2,
+                                                                         true));
 
             solver.solve (stokes_matrix,
                           solution_copy,
@@ -997,8 +994,7 @@ namespace aspect
           {
             SolverIDR<BlockVectorType>
             solver(solver_control_cheap, mem,
-                   SolverIDR<BlockVectorType>::
-                   AdditionalData(this->get_parameters().idr_s_parameter));
+                   typename SolverIDR<BlockVectorType>::AdditionalData(this->get_parameters().idr_s_parameter));
 
             solver.solve (stokes_matrix,
                           solution_copy,
@@ -1038,8 +1034,7 @@ namespace aspect
 
         SolverFGMRES<BlockVectorType>
         solver(solver_control_expensive, mem,
-               SolverFGMRES<BlockVectorType>::
-               AdditionalData(number_of_temporary_vectors));
+               typename SolverFGMRES<BlockVectorType>::AdditionalData(number_of_temporary_vectors));
 
         try
           {
@@ -1134,9 +1129,9 @@ namespace aspect
 
 
 
-  template <int dim, int velocity_degree>
+  template <int dim, int velocity_degree, typename Backend>
   const Mapping<dim> &
-  StokesMatrixFreeHandlerGlobalCoarseningImplementation<dim, velocity_degree>::get_level_triangulation_mapping(const unsigned int level)
+  StokesMatrixFreeHandlerGlobalCoarseningImplementation<dim, velocity_degree, Backend>::get_level_triangulation_mapping(const unsigned int level)
   {
     if (this->get_parameters().mesh_deformation_enabled)
       return this->get_mesh_deformation_handler().get_level_mapping(level);
@@ -1162,26 +1157,26 @@ namespace aspect
 
 
 
-  template <int dim, int velocity_degree>
+  template <int dim, int velocity_degree, typename Backend>
   void
-  StokesMatrixFreeHandlerGlobalCoarseningImplementation<dim, velocity_degree>::setup_multigrid_hierarchy()
+  StokesMatrixFreeHandlerGlobalCoarseningImplementation<dim, velocity_degree, Backend>::setup_multigrid_hierarchy()
   {
     trias = dealii::MGTransferGlobalCoarseningTools::create_geometric_coarsening_sequence(this->get_triangulation());
   }
 
 
 
-  template <int dim, int velocity_degree>
+  template <int dim, int velocity_degree, typename Backend>
   const std::vector<std::shared_ptr<const Triangulation<dim, dim>>> &
-  StokesMatrixFreeHandlerGlobalCoarseningImplementation<dim, velocity_degree>::get_multigrid_triangulations() const
+  StokesMatrixFreeHandlerGlobalCoarseningImplementation<dim, velocity_degree, Backend>::get_multigrid_triangulations() const
   {
     return trias;
   }
 
 
 
-  template <int dim, int velocity_degree>
-  void StokesMatrixFreeHandlerGlobalCoarseningImplementation<dim, velocity_degree>::setup_dofs()
+  template <int dim, int velocity_degree, typename Backend>
+  void StokesMatrixFreeHandlerGlobalCoarseningImplementation<dim, velocity_degree, Backend>::setup_dofs()
   {
     setup_multigrid_dofs();
     setup_operators();
@@ -1190,9 +1185,9 @@ namespace aspect
 
 
 
-  template <int dim, int velocity_degree>
+  template <int dim, int velocity_degree, typename Backend>
   void
-  StokesMatrixFreeHandlerGlobalCoarseningImplementation<dim, velocity_degree>::setup_multigrid_dofs()
+  StokesMatrixFreeHandlerGlobalCoarseningImplementation<dim, velocity_degree, Backend>::setup_multigrid_dofs()
   {
     Assert(!trias.empty(), ExcInternalError());
     min_level = 0;
@@ -1358,9 +1353,9 @@ namespace aspect
 
 
 
-  template <int dim, int velocity_degree>
+  template <int dim, int velocity_degree, typename Backend>
   void
-  StokesMatrixFreeHandlerGlobalCoarseningImplementation<dim, velocity_degree>::setup_operators()
+  StokesMatrixFreeHandlerGlobalCoarseningImplementation<dim, velocity_degree, Backend>::setup_operators()
   {
     matrix_free_objects.clear();
     mg_matrices_A_block.resize(min_level, max_level);
@@ -1369,22 +1364,22 @@ namespace aspect
     for (auto l = min_level; l <= max_level; ++l)
       {
         const Mapping<dim> &mapping = get_level_triangulation_mapping(l);
-        auto matrix_free = std::make_shared<MatrixFree<dim,double>>();
+        auto matrix_free = std::make_shared<MatrixFreeType>();
         matrix_free_objects.push_back(matrix_free);
         mg_matrices_A_block[l].reinit(mapping, dofhandlers_v[l], dofhandlers_p[l], constraints_v[l], constraints_p[l], matrix_free);
 
-        matrix_free = std::make_shared<MatrixFree<dim,double>>();
+        matrix_free = std::make_shared<MatrixFreeType>();
         matrix_free_objects.push_back(matrix_free);
         mg_matrices_Schur_complement[l].reinit(mapping, dofhandlers_v[l], dofhandlers_p[l], constraints_v[l], constraints_p[l], matrix_free);
       }
 
     // All active operators share the same MatrixFree object.
-    auto matrix_free = std::make_shared<MatrixFree<dim,double>>();
+    auto matrix_free = std::make_shared<MatrixFreeType>();
     matrix_free_objects.push_back(matrix_free);
 
     {
-      typename MatrixFree<dim,double>::AdditionalData additional_data;
-      additional_data.tasks_parallel_scheme = MatrixFree<dim,double>::AdditionalData::none;
+      typename MatrixFreeType::AdditionalData additional_data;
+      additional_data.tasks_parallel_scheme = MatrixFreeType::AdditionalData::none;
       additional_data.mapping_update_flags = (update_gradients | update_JxW_values);
 
       if (this->get_parameters().mesh_deformation_enabled
@@ -1419,9 +1414,9 @@ namespace aspect
 
 
 
-  template <int dim, int velocity_degree>
+  template <int dim, int velocity_degree, typename Backend>
   void
-  StokesMatrixFreeHandlerGlobalCoarseningImplementation<dim, velocity_degree>::setup_mg_transfers()
+  StokesMatrixFreeHandlerGlobalCoarseningImplementation<dim, velocity_degree, Backend>::setup_mg_transfers()
   {
     transfers_v.resize(min_level, max_level);
     transfers_p.resize(min_level, max_level);
@@ -1451,8 +1446,8 @@ namespace aspect
 
 
 
-  template <int dim, int velocity_degree>
-  void StokesMatrixFreeHandlerGlobalCoarseningImplementation<dim, velocity_degree>::build_preconditioner()
+  template <int dim, int velocity_degree, typename Backend>
+  void StokesMatrixFreeHandlerGlobalCoarseningImplementation<dim, velocity_degree, Backend>::build_preconditioner()
   {
     this->get_computing_timer().enter_subsection("Build Stokes preconditioner");
 
@@ -1466,9 +1461,9 @@ namespace aspect
 
 
 
-  template <int dim, int velocity_degree>
+  template <int dim, int velocity_degree, typename Backend>
   std::size_t
-  StokesMatrixFreeHandlerGlobalCoarseningImplementation<dim, velocity_degree>::get_dof_handler_memory_consumption() const
+  StokesMatrixFreeHandlerGlobalCoarseningImplementation<dim, velocity_degree, Backend>::get_dof_handler_memory_consumption() const
   {
     std::size_t total = 0;
 
@@ -1480,18 +1475,18 @@ namespace aspect
 
 
 
-  template <int dim, int velocity_degree>
+  template <int dim, int velocity_degree, typename Backend>
   std::size_t
-  StokesMatrixFreeHandlerGlobalCoarseningImplementation<dim, velocity_degree>::get_mg_transfer_memory_consumption() const
+  StokesMatrixFreeHandlerGlobalCoarseningImplementation<dim, velocity_degree, Backend>::get_mg_transfer_memory_consumption() const
   {
     return mg_transfer_A_block->memory_consumption() + mg_transfer_Schur_complement->memory_consumption();
   }
 
 
 
-  template <int dim, int velocity_degree>
+  template <int dim, int velocity_degree, typename Backend>
   std::size_t
-  StokesMatrixFreeHandlerGlobalCoarseningImplementation<dim, velocity_degree>::get_constraint_memory_consumption() const
+  StokesMatrixFreeHandlerGlobalCoarseningImplementation<dim, velocity_degree, Backend>::get_constraint_memory_consumption() const
   {
     std::size_t total = 0;
 
@@ -1503,9 +1498,9 @@ namespace aspect
 
 
 
-  template <int dim, int velocity_degree>
+  template <int dim, int velocity_degree, typename Backend>
   std::size_t
-  StokesMatrixFreeHandlerGlobalCoarseningImplementation<dim, velocity_degree>:: get_cell_data_memory_consumption() const
+  StokesMatrixFreeHandlerGlobalCoarseningImplementation<dim, velocity_degree, Backend>:: get_cell_data_memory_consumption() const
   {
     std::size_t total = active_cell_data.memory_consumption();
 

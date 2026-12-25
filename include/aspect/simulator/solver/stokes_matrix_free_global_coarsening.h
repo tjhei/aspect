@@ -25,17 +25,36 @@
 
 namespace aspect
 {
+  namespace MatrixFreeStokesOperators
+  {
+    /**
+     * Host types for the matrix-free Stokes solver with global coarsening.
+     */
+    template <int dim, int velocity_degree>
+    struct HostBackend
+    {
+      using MemorySpace = dealii::MemorySpace::Host;
+      using MatrixFreeType = dealii::MatrixFree<dim, double>;
+      using CellData = OperatorCellData<dim, GMGNumberType>;
+
+      using StokesMatrixType = StokesOperator<dim, velocity_degree, double>;
+      using SchurComplementMatrixType = MassMatrixOperator<dim, velocity_degree-1, double>;
+      using ABlockMatrixType = ABlockOperator<dim, velocity_degree, double>;
+      using BTBlockOperatorType = BTBlockOperator<dim, velocity_degree, double>;
+      using GMGSchurComplementMatrixType = MassMatrixOperator<dim, velocity_degree-1, GMGNumberType>;
+      using GMGABlockMatrixType = ABlockOperator<dim, velocity_degree, GMGNumberType>;
+    };
+  }
+
+
   /**
-   * Main class of the Matrix-free method. Here are all the functions for
-   * setup, assembly and solving the Stokes system.
-   *
-   * We need to derive from StokesMatrixFreeHandler to be able to introduce a
-   * second template argument for the degree of the Stokes finite
-   * element. This way, the main simulator does not need to know about the
-   * degree by using a pointer to the base class and we can pick the desired
-   * velocity degree at runtime.
+   * Matrix-free Stokes solver with global coarsening. The @p Backend
+   * supplies the memory space, cell data and operator types. The simulator
+   * accesses the solver through StokesMatrixFreeHandler independently of
+   * the velocity degree and backend.
    */
-  template <int dim, int velocity_degree>
+  template <int dim, int velocity_degree,
+            typename Backend = MatrixFreeStokesOperators::HostBackend<dim, velocity_degree>>
   class StokesMatrixFreeHandlerGlobalCoarseningImplementation: public StokesMatrixFreeHandler<dim>
   {
     public:
@@ -246,28 +265,31 @@ namespace aspect
       FESystem<dim> fe_p;
       FESystem<dim> fe_projection;
 
-      /**
-       * Store the data for the Stokes operator (viscosity, etc.) for the active cells.
-       */
-      MatrixFreeStokesOperators::OperatorCellData<dim, GMGNumberType> active_cell_data;
+      using MemorySpace = typename Backend::MemorySpace;
+      using MatrixFreeType = typename Backend::MatrixFreeType;
+      using CellData = typename Backend::CellData;
 
-      /**
-       * Store the data for the Stokes operator (viscosity, etc.) for each multigrid level.
-       */
-      MGLevelObject<MatrixFreeStokesOperators::OperatorCellData<dim, GMGNumberType>> level_cell_data;
-
-      using MemorySpace = dealii::MemorySpace::Host;
       using VectorType = dealii::LinearAlgebra::distributed::Vector<double, MemorySpace>;
       using BlockVectorType = dealii::LinearAlgebra::distributed::BlockVector<double, MemorySpace>;
       using MGVectorType = dealii::LinearAlgebra::distributed::Vector<GMGNumberType, MemorySpace>;
       using TransferType = GCMGTransferType<dim, GMGNumberType>;
 
-      using StokesMatrixType = MatrixFreeStokesOperators::StokesOperator<dim,velocity_degree,double>;
-      using SchurComplementMatrixType = MatrixFreeStokesOperators::MassMatrixOperator<dim,velocity_degree-1,double>;
-      using ABlockMatrixType = MatrixFreeStokesOperators::ABlockOperator<dim,velocity_degree,double>;
-      using BTBlockOperatorType = MatrixFreeStokesOperators::BTBlockOperator<dim,velocity_degree,double>;
-      using GMGSchurComplementMatrixType = MatrixFreeStokesOperators::MassMatrixOperator<dim,velocity_degree-1,GMGNumberType>;
-      using GMGABlockMatrixType = MatrixFreeStokesOperators::ABlockOperator<dim,velocity_degree,GMGNumberType>;
+      using StokesMatrixType = typename Backend::StokesMatrixType;
+      using SchurComplementMatrixType = typename Backend::SchurComplementMatrixType;
+      using ABlockMatrixType = typename Backend::ABlockMatrixType;
+      using BTBlockOperatorType = typename Backend::BTBlockOperatorType;
+      using GMGSchurComplementMatrixType = typename Backend::GMGSchurComplementMatrixType;
+      using GMGABlockMatrixType = typename Backend::GMGABlockMatrixType;
+
+      /**
+       * Store the data for the Stokes operator (viscosity, etc.) for the active cells.
+       */
+      CellData active_cell_data;
+
+      /**
+       * Store the data for the Stokes operator (viscosity, etc.) for each multigrid level.
+       */
+      MGLevelObject<CellData> level_cell_data;
 
       StokesMatrixType stokes_matrix;
       ABlockMatrixType A_block_matrix;
@@ -280,7 +302,7 @@ namespace aspect
       unsigned int min_level;
       unsigned int max_level;
 
-      std::vector<std::shared_ptr<MatrixFree<dim,double>>> matrix_free_objects;
+      std::vector<std::shared_ptr<MatrixFreeType>> matrix_free_objects;
 
       std::vector<std::shared_ptr<const Triangulation<dim, dim>>> trias;
 
