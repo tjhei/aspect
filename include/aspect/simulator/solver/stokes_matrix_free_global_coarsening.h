@@ -19,6 +19,8 @@
 #include <aspect/simulator/solver/stokes_matrix_free.h>
 #include <aspect/simulator/solver/matrix_free_operators.h>
 
+#include <type_traits>
+
 #include <deal.II/base/mg_level_object.h>
 #include <deal.II/matrix_free/matrix_free.h>
 #include <deal.II/multigrid/mg_transfer_global_coarsening.h>
@@ -215,6 +217,12 @@ namespace aspect
       void setup_operators();
 
       /**
+       * Set up the host operators with separate velocity and pressure
+       * MatrixFree objects on the multigrid levels.
+       */
+      void setup_host_operators();
+
+      /**
        * Build the velocity and pressure transfers using the level operators
        * to initialize vectors with the correct partitioning.
        */
@@ -268,6 +276,7 @@ namespace aspect
       FESystem<dim> fe_projection;
 
       using MemorySpace = typename Backend::MemorySpace;
+      static constexpr bool is_portable = std::is_same_v<MemorySpace, dealii::MemorySpace::Default>;
       using MatrixFreeType = typename Backend::MatrixFreeType;
       using CellData = typename Backend::CellData;
 
@@ -344,8 +353,9 @@ namespace aspect
   /**
    * Create the experimental portable Q2/Q1 global coarsening solver.
    */
-  std::unique_ptr<StokesMatrixFreeHandler<2>>
-  create_portable_stokes_solver(Simulator<2> &simulator, const Parameters<2> &parameters);
+  template <int dim>
+  std::unique_ptr<StokesMatrixFreeHandler<dim>>
+  create_portable_stokes_solver(Simulator<dim> &simulator, const Parameters<dim> &parameters);
 #endif
 }
 
