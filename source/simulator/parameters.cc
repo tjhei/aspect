@@ -439,6 +439,10 @@ namespace aspect
                            "using material model averaging. The 'default solver' chooses "
                            "the geometric multigrid solver if supported, otherwise the AMG solver.");
 
+        prm.declare_entry ("Use portable Stokes solver", "false",
+                           Patterns::Bool(),
+                           "Use the experimental Portable::MatrixFree backend for global coarsening GMG.");
+
         prm.declare_entry ("Stokes GMG type", "local smoothing",
                            Patterns::Selection(StokesGMGType::pattern()),
                            "The choice of geometric multigrid, either 'local smoothing' (the default) "
@@ -1688,7 +1692,12 @@ namespace aspect
         stokes_krylov_type = StokesKrylovType::parse(prm.get("Krylov method for cheap solver steps"));
         idr_s_parameter    = prm.get_integer("IDR(s) parameter");
 
+        use_portable_stokes_solver = prm.get_bool("Use portable Stokes solver");
         stokes_gmg_type = StokesGMGType::parse(prm.get("Stokes GMG type"));
+        AssertThrow(!use_portable_stokes_solver ||
+                    (stokes_solver_type == StokesSolverType::block_gmg &&
+                     stokes_gmg_type == StokesGMGType::global_coarsening),
+                    ExcMessage("Use portable Stokes solver requires block GMG with global coarsening."));
 
         linear_stokes_solver_tolerance  = prm.get_double ("Linear solver tolerance");
         n_cheap_stokes_solver_steps     = prm.get_integer ("Number of cheap Stokes solver steps");

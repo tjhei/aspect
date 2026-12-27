@@ -19,6 +19,10 @@
 #include <aspect/simulator/solver/block_stokes_preconditioner.h>
 
 #include <aspect/mesh_deformation/interface.h>
+#if DEAL_II_VERSION_GTE(9,8,0)
+#include <aspect/material_model/simple.h>
+#include <aspect/simulator/solver/portable_matrix_free_operators.h>
+#endif
 
 #include <deal.II/fe/mapping_q.h>
 #include <deal.II/fe/mapping_q_cache.h>
@@ -41,6 +45,34 @@
 
 namespace aspect
 {
+
+#if DEAL_II_VERSION_GTE(9,8,0)
+  namespace internal::ChangeVectorTypes
+  {
+    // Stage the two Stokes blocks on the host for the existing Trilinos conversion.
+    void copy(PortableStokesOperators::BlockVectorType &out, const LinearAlgebra::BlockVector &in)
+    {
+      dealii::LinearAlgebra::distributed::Vector<double> host;
+      for (unsigned int b=0; b<out.n_blocks(); ++b)
+        {
+          host.reinit(out.block(b).get_partitioner());
+          copy(host,in.block(b));
+          out.block(b).import_elements(host,VectorOperation::insert);
+        }
+    }
+
+    void copy(LinearAlgebra::BlockVector &out, const PortableStokesOperators::BlockVectorType &in)
+    {
+      dealii::LinearAlgebra::distributed::Vector<double> host;
+      for (unsigned int b=0; b<in.n_blocks(); ++b)
+        {
+          host.reinit(in.block(b).get_partitioner());
+          host.import_elements(in.block(b),VectorOperation::insert);
+          copy(out.block(b),host);
+        }
+    }
+  }
+#endif
 
   namespace
   {
@@ -209,7 +241,7 @@ namespace aspect
   std::string
   StokesMatrixFreeHandlerGlobalCoarseningImplementation<dim, velocity_degree, Backend>::name () const
   {
-    return "GMG-GC";
+    return std::is_same_v<MemorySpace, dealii::MemorySpace::Host> ? "GMG-GC" : "GMG-GC portable";
   }
 
 
@@ -483,6 +515,12 @@ namespace aspect
               smoother_data_A[level].degree = 8;
               smoother_data_A[level].eig_cg_n_iterations = 100;
             }
+          // Portable::FEEvaluation reads Dirichlet entries from the source
+          // vector. Keep the eigenvalue estimator's starting vector in the
+          // homogeneous velocity space, just like the multigrid residuals.
+          if constexpr (std::is_same_v<MemorySpace, dealii::MemorySpace::Default>)
+            smoother_data_A[level].constraints.copy_from(constraints_v[level]);
+
           smoother_data_A[level].preconditioner = mg_matrices_A_block[level].get_matrix_diagonal_inverse();
         }
       mg_smoother_A.initialize(mg_matrices_A_block, smoother_data_A);
@@ -551,12 +589,16 @@ namespace aspect
     LinearAlgebra::SparseMatrix coarse_matrix_A;
     LinearAlgebra::PreconditionAMG amg_A;
     MGCoarseGridApplySmoother<MGVectorType> coarse_chebyshev_A;
-    std::unique_ptr<MGCoarseGridApplyAMG<MGVectorType>> coarse_amg_A;
+    std::unique_ptr<MGCoarseGridBase<MGVectorType>> coarse_amg_A;
     MGCoarseGridBase<MGVectorType> *mg_coarse_A;
     if (velocity_coarse_solver == VelocityCoarseSolver::chebyshev)
       {
         coarse_chebyshev_A.initialize(mg_smoother_A);
         mg_coarse_A = &coarse_chebyshev_A;
+      }
+    else if constexpr (!std::is_same_v<MemorySpace, dealii::MemorySpace::Host>)
+      {
+        AssertThrow(false, ExcMessage("Portable Stokes requires the Chebyshev coarse solver."));
       }
     else
       {
@@ -1423,14 +1465,14 @@ namespace aspect
 
     for (unsigned int l = min_level; l < max_level; ++l)
       {
-        transfers_v[l + 1].reinit(dofhandlers_v[l + 1],
-                                  dofhandlers_v[l],
-                                  constraints_v[l + 1],
-                                  constraints_v[l]);
-        transfers_p[l + 1].reinit(dofhandlers_p[l + 1],
-                                  dofhandlers_p[l],
-                                  constraints_p[l + 1],
-                                  constraints_p[l]);
+        transfers_v[l + 1].reinit_geometric_transfer(dofhandlers_v[l + 1],
+                                                     dofhandlers_v[l],
+                                                     constraints_v[l + 1],
+                                                     constraints_v[l]);
+        transfers_p[l + 1].reinit_geometric_transfer(dofhandlers_p[l + 1],
+                                                     dofhandlers_p[l],
+                                                     constraints_p[l + 1],
+                                                     constraints_p[l]);
       }
 
     mg_transfer_A_block = std::make_unique<TransferType>(transfers_v, [&](const auto l, auto &vec)
@@ -1510,6 +1552,81 @@ namespace aspect
     return total;
   }
 
+
+
+#if DEAL_II_VERSION_GTE(9,8,0)
+  using PortableHandler = StokesMatrixFreeHandlerGlobalCoarseningImplementation<2,2,
+        PortableStokesOperators::PortableBackend<2,2>>;
+
+  template <>
+  void PortableHandler::setup_operators()
+  {
+    matrix_free_objects.clear();
+    mg_matrices_A_block.resize(min_level,max_level);
+    mg_matrices_Schur_complement.resize(min_level,max_level);
+
+    // Both blocks use the same quadrature. Share one MatrixFree per level,
+    // including the finest level used by the coupled Stokes operator.
+    MatrixFreeType::AdditionalData additional_data;
+    additional_data.mapping_update_flags = update_gradients | update_JxW_values | update_values;
+    for (auto l=min_level; l<=max_level; ++l)
+      {
+        auto data = std::make_shared<MatrixFreeType>();
+        const std::vector<const DoFHandler<2> *> dofs {&dofhandlers_v[l], &dofhandlers_p[l]};
+        const std::vector<const AffineConstraints<double> *> constraints {&constraints_v[l], &constraints_p[l]};
+        data->reinit(get_level_triangulation_mapping(l), dofs, constraints, QGauss<1>(3), additional_data);
+        matrix_free_objects.push_back(data);
+        mg_matrices_A_block[l].initialize(data,active_cell_data);
+        mg_matrices_Schur_complement[l].initialize(data,active_cell_data);
+      }
+
+    const auto &active = matrix_free_objects.back();
+    stokes_matrix.initialize(active,active_cell_data);
+    BT_block.initialize(active,active_cell_data);
+    A_block_matrix.initialize(active,active_cell_data);
+    Schur_complement_block_matrix.initialize(active,active_cell_data);
+  }
+
+
+  template <>
+  void PortableHandler::assemble(LinearAlgebra::BlockVector &)
+  {
+    // Homogeneous no-slip walls require no correction to the right hand side.
+    AssertThrow(get_boundary_velocity_manager().get_zero_boundary_velocity_indicators() ==
+                get_geometry_model().get_used_boundary_indicators() &&
+                !get_parameters().mesh_deformation_enabled,
+                ExcMessage("Portable Stokes requires a fixed mesh with no-slip walls."));
+    AssertThrow(get_parameters().nonlinear_solver == Parameters<2>::NonlinearSolver::single_Advection_single_Stokes &&
+                dynamic_cast<const MaterialModel::Simple<2> *>(&get_material_model()) != nullptr &&
+                get_material_model().get_model_dependence().viscosity == MaterialModel::NonlinearDependence::none &&
+                !get_material_model().is_compressible() && !get_parameters().enable_prescribed_dilation &&
+                n_compositional_fields() == 0,
+                ExcMessage("Portable Stokes requires single Advection, single Stokes and the simple material model "
+                           "with constant viscosity and no compositional fields."));
+
+    MaterialModel::MaterialModelInputs<2> in(1,0);
+    MaterialModel::MaterialModelOutputs<2> out(1,0);
+    in.temperature[0] = 0.;
+    in.pressure[0] = 0.;
+    get_material_model().evaluate(in,out);
+    minimum_viscosity = maximum_viscosity = out.viscosities[0];
+    active_cell_data = {minimum_viscosity, get_pressure_scaling()};
+  }
+
+
+  template <>
+  std::size_t PortableHandler::get_cell_data_memory_consumption() const
+  {
+    return sizeof(active_cell_data);
+  }
+
+
+  std::unique_ptr<StokesMatrixFreeHandler<2>>
+  create_portable_stokes_solver(Simulator<2> &simulator, const Parameters<2> &parameters)
+  {
+    return std::make_unique<PortableHandler>(simulator,parameters);
+  }
+#endif
 
 
 // explicit instantiation of the functions we implement in this file

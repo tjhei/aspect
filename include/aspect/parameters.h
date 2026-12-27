@@ -631,6 +631,7 @@ namespace aspect
     bool                           use_bfbt;
     typename StokesSolverType::Kind stokes_solver_type;
     typename StokesGMGType::Kind stokes_gmg_type;
+    bool use_portable_stokes_solver;
     typename StokesKrylovType::Kind stokes_krylov_type;
     unsigned int                    idr_s_parameter;
 

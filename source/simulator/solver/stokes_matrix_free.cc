@@ -28,6 +28,20 @@ namespace aspect
   template <int dim>
   std::unique_ptr<StokesMatrixFreeHandler<dim>> create_matrix_free_solver(Simulator<dim> &simulator, const Parameters<dim> &parameters)
   {
+    if (parameters.use_portable_stokes_solver)
+      {
+#if DEAL_II_VERSION_GTE(9,8,0)
+        if constexpr (dim == 2)
+          {
+            AssertThrow(parameters.stokes_gmg_type == Parameters<dim>::StokesGMGType::global_coarsening &&
+                        parameters.stokes_velocity_degree == 2,
+                        ExcMessage("Portable Stokes requires global coarsening with Q2/Q1 elements."));
+            return create_portable_stokes_solver(simulator,parameters);
+          }
+#endif
+        AssertThrow(false, ExcMessage("Portable Stokes requires deal.II 9.8 or newer and a two-dimensional mesh."));
+      }
+
     if (parameters.stokes_gmg_type == Parameters<dim>::StokesGMGType::local_smoothing)
       {
         switch (parameters.stokes_velocity_degree)

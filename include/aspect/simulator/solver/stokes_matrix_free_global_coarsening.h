@@ -36,6 +36,8 @@ namespace aspect
       using MemorySpace = dealii::MemorySpace::Host;
       using MatrixFreeType = dealii::MatrixFree<dim, double>;
       using CellData = OperatorCellData<dim, GMGNumberType>;
+      using TransferType = GCMGTransferType<dim, GMGNumberType>;
+      using TwoLevelTransferType = MGTwoLevelTransfer<dim, dealii::LinearAlgebra::distributed::Vector<GMGNumberType>>;
 
       using StokesMatrixType = StokesOperator<dim, velocity_degree, double>;
       using SchurComplementMatrixType = MassMatrixOperator<dim, velocity_degree-1, double>;
@@ -272,7 +274,7 @@ namespace aspect
       using VectorType = dealii::LinearAlgebra::distributed::Vector<double, MemorySpace>;
       using BlockVectorType = dealii::LinearAlgebra::distributed::BlockVector<double, MemorySpace>;
       using MGVectorType = dealii::LinearAlgebra::distributed::Vector<GMGNumberType, MemorySpace>;
-      using TransferType = GCMGTransferType<dim, GMGNumberType>;
+      using TransferType = typename Backend::TransferType;
 
       using StokesMatrixType = typename Backend::StokesMatrixType;
       using SchurComplementMatrixType = typename Backend::SchurComplementMatrixType;
@@ -331,11 +333,20 @@ namespace aspect
       MGLevelObject<AffineConstraints<double>> constraints_v;
       MGLevelObject<AffineConstraints<double>> constraints_p;
 
-      MGLevelObject<MGTwoLevelTransfer<dim, MGVectorType>> transfers_v;
-      MGLevelObject<MGTwoLevelTransfer<dim, MGVectorType>> transfers_p;
+      MGLevelObject<typename Backend::TwoLevelTransferType> transfers_v;
+      MGLevelObject<typename Backend::TwoLevelTransferType> transfers_p;
       std::unique_ptr<TransferType> mg_transfer_A_block;
       std::unique_ptr<TransferType> mg_transfer_Schur_complement;
   };
+
+
+#if DEAL_II_VERSION_GTE(9,8,0)
+  /**
+   * Create the experimental portable Q2/Q1 global coarsening solver.
+   */
+  std::unique_ptr<StokesMatrixFreeHandler<2>>
+  create_portable_stokes_solver(Simulator<2> &simulator, const Parameters<2> &parameters);
+#endif
 }
 
 #endif

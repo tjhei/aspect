@@ -235,7 +235,8 @@ namespace aspect
         // For matrix-free usage, the BT operator needs to operate on the whole vector,
         // but the matrix-based version is a SparseMatrix::vmult() that requires passing the
         // individual blocks.
-        if constexpr (std::is_same_v<VectorType, dealii::LinearAlgebra::distributed::BlockVector<double>>)
+        if constexpr (std::is_same_v<VectorType, dealii::LinearAlgebra::distributed::BlockVector<double>> ||
+                      std::is_same_v<VectorType, dealii::LinearAlgebra::distributed::BlockVector<double, dealii::MemorySpace::Default>>)
           BT_operator.vmult(tmp, dst);
 
         else
