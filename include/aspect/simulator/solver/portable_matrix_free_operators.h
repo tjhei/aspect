@@ -48,6 +48,7 @@ namespace aspect
         static constexpr auto flags = velocity ? EvaluationFlags::gradients : EvaluationFlags::values;
         using Evaluation = Portable::FEEvaluation<dim, fe_degree, degree+1, components, double>;
 
+      public:
         struct Kernel
         {
           static constexpr unsigned int n_q_points = dealii::Utilities::pow(degree+1,dim);
@@ -79,6 +80,7 @@ namespace aspect
           }
         };
 
+      private:
         std::shared_ptr<MatrixFreeType> data;
         const Coefficients *coefficients = nullptr;
         std::shared_ptr<DiagonalMatrix<VectorType>> inverse_diagonal;
@@ -148,6 +150,8 @@ namespace aspect
     class BlockOperator
     {
         using MatrixFreeType = Portable::MatrixFree<dim, double>;
+
+      public:
         struct Kernel
         {
           static constexpr unsigned int n_q_points = dealii::Utilities::pow(degree+1,dim);
@@ -191,6 +195,7 @@ namespace aspect
           }
         };
 
+      private:
         std::shared_ptr<MatrixFreeType> data;
         const Coefficients *coefficients = nullptr;
 
