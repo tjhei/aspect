@@ -1,0 +1,67 @@
+# Enable if: DEAL_II_VERSION_GTE_9_8_0
+# Constant viscosity with lateral buoyancy variations and no-slip walls.
+set Dimension = 2
+set End time = 0
+set Use years instead of seconds = false
+
+subsection Geometry model
+  set Model name = box
+end
+
+subsection Boundary velocity model
+  set Zero velocity boundary indicators = left, right, top, bottom
+end
+
+subsection Initial temperature model
+  set List of model names = function
+  subsection Function
+    set Function expression = (1-y) - 0.1*cos(pi*x)*sin(pi*y)
+  end
+end
+
+subsection Gravity model
+  set Model name = vertical
+  subsection Vertical
+    set Magnitude = 1000
+  end
+end
+
+subsection Material model
+  set Model name = simple
+  set Material averaging = harmonic average
+  subsection Simple model
+    set Reference density = 1
+    set Reference specific heat = 1
+    set Reference temperature = 0
+    set Thermal conductivity = 1
+    set Thermal expansion coefficient = 1
+    set Viscosity = 2
+  end
+end
+
+subsection Formulation
+  set Formulation = Boussinesq approximation
+end
+
+subsection Mesh refinement
+  set Initial global refinement = 3
+  set Initial adaptive refinement = 0
+end
+
+subsection Solver parameters
+  subsection Stokes solver parameters
+    set Stokes solver type = block GMG
+    set Stokes GMG type = global coarsening
+    set Use portable Stokes solver = true
+    set Linear solver tolerance = 1e-9
+    set Number of cheap Stokes solver steps = 200
+  end
+  subsection Matrix Free
+    set Output details = true
+    set Minimum number of cells on coarsest level = 4
+  end
+end
+
+subsection Postprocess
+  set List of postprocessors = velocity statistics, pressure statistics
+end
