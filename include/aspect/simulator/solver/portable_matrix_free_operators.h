@@ -63,10 +63,7 @@ namespace aspect
       template <typename Evaluation>
       DEAL_II_HOST_DEVICE double get_viscosity(Evaluation &fe) const
       {
-        // The cell index is relative to the current color. Convert the
-        // padded row offset to a cell offset as in Data::local_q_point_id().
-        const auto &data = fe.get_matrix_free_data()->precomputed_data[0];
-        return viscosity(data.row_start / data.padding_length + fe.get_current_cell_index());
+        return viscosity(fe.get_current_cell_index());
       }
 
       std::size_t memory_consumption() const
