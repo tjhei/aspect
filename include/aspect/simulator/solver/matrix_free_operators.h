@@ -202,6 +202,24 @@ namespace aspect
     };
 
     /**
+     * Evaluate viscosity on the active mesh and project it onto the DGQ0 or
+     * DGQ1 space of @p dof_handler_projection. The global bounds are used
+     * to limit DGQ1 reconstructions on the active mesh and multigrid levels.
+     *
+     * With material averaging disabled the active operator needs the original
+     * quadrature values as well as the projection used for multigrid. Only
+     * in that case return a nonempty table indexed by active_cell_index()
+     * and quadrature point. Only locally owned cells have valid entries.
+     */
+    template <int dim>
+    Table<2, double>
+    project_viscosity(const SimulatorAccess<dim> &simulator,
+                      const DoFHandler<dim> &dof_handler_projection,
+                      dealii::LinearAlgebra::distributed::Vector<double> &active_viscosity_vector,
+                      double &minimum_viscosity,
+                      double &maximum_viscosity);
+
+    /**
      * Fill the active Stokes operator coefficients and project viscosity onto
      * @p dof_handler_projection for transfer to the multigrid levels. Return
      * the global viscosity bounds used to limit the projected DGQ1 values.

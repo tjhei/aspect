@@ -212,6 +212,97 @@ namespace aspect
 
 
 
+    // Viscosity projection and the Newton/dilation terms request different
+    // material outputs, but use the same linearization point and cell inputs.
+    template <int dim>
+    void
+    evaluate_material_model_on_cell(const SimulatorAccess<dim> &simulator,
+                                    const typename DoFHandler<dim>::active_cell_iterator &cell,
+                                    const bool apply_averaging,
+                                    FEValues<dim> &fe_values,
+                                    MaterialModel::MaterialModelInputs<dim> &in,
+                                    MaterialModel::MaterialModelOutputs<dim> &out)
+    {
+      const auto &linearization_point = simulator.get_current_linearization_point();
+      const auto &introspection = simulator.introspection();
+      const auto &material_model = simulator.get_material_model();
+      const typename DoFHandler<dim>::active_cell_iterator simulator_cell(&simulator.get_triangulation(),
+                                                                          cell->level(),
+                                                                          cell->index(),
+                                                                          &simulator.get_dof_handler());
+      fe_values.reinit(simulator_cell);
+      in.reinit(fe_values, simulator_cell, introspection, linearization_point);
+      material_model.fill_additional_material_model_inputs(in, linearization_point, fe_values, introspection);
+      material_model.evaluate(in, out);
+
+      if (apply_averaging)
+        MaterialModel::MaterialAveraging::average(simulator.get_parameters().material_averaging,
+                                                  simulator_cell,
+                                                  fe_values.get_quadrature(),
+                                                  simulator.get_mapping(),
+                                                  in.requested_properties,
+                                                  out);
+    }
+
+
+
+    template <int dim>
+    Table<2, double>
+    project_viscosity(const SimulatorAccess<dim> &simulator,
+                      const DoFHandler<dim> &dof_handler_projection,
+                      dealii::LinearAlgebra::distributed::Vector<double> &active_viscosity_vector,
+                      double &minimum_viscosity,
+                      double &maximum_viscosity)
+    {
+      const auto &quadrature = simulator.introspection().quadratures.velocities;
+      const unsigned int n_compositions = simulator.introspection().n_compositional_fields;
+      const auto &mapping = simulator.get_mapping();
+      const bool constant_per_cell = dof_handler_projection.get_fe().degree == 0;
+      const bool keep_quadrature_values =
+        simulator.get_parameters().material_averaging == MaterialModel::MaterialAveraging::none;
+
+      Table<2, double> unaveraged_viscosity;
+      if (keep_quadrature_values)
+        unaveraged_viscosity.reinit(dof_handler_projection.get_triangulation().n_active_cells(), quadrature.size());
+
+      FEValues<dim> fe_values(mapping, simulator.get_fe(), quadrature,
+                              update_values | update_gradients | update_quadrature_points | update_JxW_values);
+      MaterialModel::MaterialModelInputs<dim> in(quadrature.size(), n_compositions);
+      in.requested_properties = MaterialModel::MaterialProperties::viscosity;
+      MaterialModel::MaterialModelOutputs<dim> out(quadrature.size(), n_compositions);
+
+      double minimum_viscosity_local = std::numeric_limits<double>::max();
+      double maximum_viscosity_local = std::numeric_limits<double>::lowest();
+
+      // For DGQ0, project the cellwise average. For DGQ1, project the
+      // original quadrature values and limit the reconstruction afterwards.
+      const auto evaluate_viscosity = [&](const typename DoFHandler<dim>::active_cell_iterator &cell,
+                                          const std::vector<Point<dim>> &,
+                                          std::vector<double> &values)
+      {
+        evaluate_material_model_on_cell(simulator, cell, constant_per_cell, fe_values, in, out);
+        values = out.viscosities;
+
+        for (unsigned int q=0; q<values.size(); ++q)
+          {
+            minimum_viscosity_local = std::min(minimum_viscosity_local, values[q]);
+            maximum_viscosity_local = std::max(maximum_viscosity_local, values[q]);
+            if (keep_quadrature_values)
+              unaveraged_viscosity(cell->active_cell_index(),q) = values[q];
+          }
+      };
+
+      Utilities::project_cellwise(mapping, dof_handler_projection, 0, quadrature,
+                                  evaluate_viscosity, active_viscosity_vector);
+
+      const auto mpi_comm = simulator.get_mpi_communicator();
+      minimum_viscosity = dealii::Utilities::MPI::min(minimum_viscosity_local, mpi_comm);
+      maximum_viscosity = dealii::Utilities::MPI::max(maximum_viscosity_local, mpi_comm);
+      return unaveraged_viscosity;
+    }
+
+
+
     // Store a scalar tensor in one SIMD lane. Visit each independent
     // component once, including for the optional dilation derivatives.
     template <int dim, typename number>
@@ -308,25 +399,8 @@ namespace aspect
 
           for (unsigned int i=0; i<n_components_filled; ++i)
             {
-              typename DoFHandler<dim>::active_cell_iterator matrix_free_cell =
-                matrix_free.get_cell_iterator(cell,i);
-              const typename DoFHandler<dim>::active_cell_iterator simulator_cell(&simulator.get_triangulation(),
-                                                                                  matrix_free_cell->level(),
-                                                                                  matrix_free_cell->index(),
-                                                                                  &simulator.get_dof_handler());
-
-              fe_values.reinit(simulator_cell);
-              in.reinit(fe_values, simulator_cell, simulator.introspection(), simulator.get_current_linearization_point());
-
-              simulator.get_material_model().fill_additional_material_model_inputs(in, simulator.get_current_linearization_point(), fe_values, simulator.introspection());
-              simulator.get_material_model().evaluate(in, out);
-
-              MaterialModel::MaterialAveraging::average(parameters.material_averaging,
-                                                        in.current_cell,
-                                                        fe_values.get_quadrature(),
-                                                        simulator.get_mapping(),
-                                                        in.requested_properties,
-                                                        out);
+              evaluate_material_model_on_cell(simulator, matrix_free.get_cell_iterator(cell,i),
+                                              /*apply_averaging=*/true, fe_values, in, out);
 
               Assert(std::isfinite(in.strain_rate[0].norm()),
                      ExcMessage("Invalid strain_rate in the MaterialModelInputs. This is likely because it was "
@@ -415,6 +489,36 @@ namespace aspect
 
 
 
+    // Free-surface stabilization uses density at the current solution,
+    // whereas volume coefficients use the current linearization point.
+    template <int dim>
+    void
+    evaluate_free_surface_stabilization(const SimulatorAccess<dim> &simulator,
+                                        const typename DoFHandler<dim>::active_cell_iterator &cell,
+                                        const unsigned int face_no,
+                                        FEFaceValues<dim> &fe_face_values,
+                                        MaterialModel::MaterialModelInputs<dim> &in,
+                                        MaterialModel::MaterialModelOutputs<dim> &out,
+                                        std::vector<Tensor<1,dim>> &stabilization)
+    {
+      fe_face_values.reinit(cell, face_no);
+      in.reinit(fe_face_values, cell, simulator.introspection(), simulator.get_solution());
+      in.requested_properties = MaterialModel::MaterialProperties::density;
+      simulator.get_material_model().evaluate(in, out);
+
+      const double free_surface_theta = simulator.get_mesh_deformation_handler().get_free_surface_theta();
+      for (unsigned int q=0; q<stabilization.size(); ++q)
+        {
+          const Tensor<1,dim> gravity = simulator.get_gravity_model().gravity_vector(fe_face_values.quadrature_point(q));
+          const double g_norm = gravity.norm();
+          const Tensor<1,dim> g_hat = (g_norm == 0.0 ? Tensor<1,dim>() : gravity/g_norm);
+          const double pressure_perturbation = out.densities[q] * simulator.get_timestep() * free_surface_theta * g_norm;
+          stabilization[q] = pressure_perturbation * g_hat;
+        }
+    }
+
+
+
     template <int dim, typename number>
     void
     fill_free_surface_data(const SimulatorAccess<dim> &simulator,
@@ -426,8 +530,6 @@ namespace aspect
         && !simulator.get_mesh_deformation_handler().get_free_surface_boundary_indicators().empty();
       if (!active_cell_data.apply_stabilization_free_surface_faces)
         return;
-
-      const double free_surface_theta = simulator.get_mesh_deformation_handler().get_free_surface_theta();
 
       const Quadrature<dim-1> &face_quadrature_formula = simulator.introspection().face_quadratures.velocities;
 
@@ -449,9 +551,9 @@ namespace aspect
         simulator.get_mesh_deformation_handler().get_free_surface_boundary_indicators();
 
       MaterialModel::MaterialModelInputs<dim> face_material_inputs(n_face_q_points, simulator.introspection().n_compositional_fields);
-      face_material_inputs.requested_properties = MaterialModel::MaterialProperties::density;
       MaterialModel::MaterialModelOutputs<dim> face_material_outputs(n_face_q_points, simulator.introspection().n_compositional_fields);
 
+      std::vector<Tensor<1,dim>> stabilization(n_face_q_points);
       active_cell_data.free_surface_stabilization_term_table.reinit(n_faces_boundary, n_face_q_points);
 
       for (unsigned int face=n_faces_interior; face<n_faces_boundary + n_faces_interior; ++face)
@@ -479,31 +581,12 @@ namespace aspect
                   == active_cell_data.free_surface_boundary_indicators.end())
                 continue;
 
-              fe_face_values.reinit(simulator_cell, cell_face_pair.second);
-
-              face_material_inputs.reinit  (fe_face_values,
-                                            simulator_cell,
-                                            simulator.introspection(),
-                                            simulator.get_solution());
-              face_material_inputs.requested_properties = MaterialModel::MaterialProperties::density;
-              simulator.get_material_model().evaluate(face_material_inputs, face_material_outputs);
-
-              for (unsigned int q = 0; q < n_face_q_points; ++q)
-                {
-                  const Tensor<1,dim>
-                  gravity = simulator.get_gravity_model().gravity_vector(fe_face_values.quadrature_point(q));
-                  const double g_norm = gravity.norm();
-
-                  const Tensor<1,dim> g_hat = (g_norm == 0.0 ? Tensor<1,dim>() : gravity/g_norm);
-
-                  const double pressure_perturbation = face_material_outputs.densities[q] *
-                                                       simulator.get_timestep() *
-                                                       free_surface_theta *
-                                                       g_norm;
-                  for (unsigned int d = 0; d < dim; ++d)
-                    active_cell_data.free_surface_stabilization_term_table(face - n_faces_interior, q)[d][i]
-                      = pressure_perturbation * g_hat[d];
-                }
+              evaluate_free_surface_stabilization(simulator, simulator_cell, cell_face_pair.second,
+                                                  fe_face_values, face_material_inputs, face_material_outputs,
+                                                  stabilization);
+              for (unsigned int q=0; q<n_face_q_points; ++q)
+                for (unsigned int d=0; d<dim; ++d)
+                  active_cell_data.free_surface_stabilization_term_table(face - n_faces_interior, q)[d][i] = stabilization[q][d];
             }
         }
     }
@@ -522,16 +605,7 @@ namespace aspect
                           double &minimum_viscosity,
                           double &maximum_viscosity)
     {
-      const auto &dof_handler = simulator.get_dof_handler();
-      const auto &introspection = simulator.introspection();
-      const auto &quadrature_formula = introspection.quadratures.velocities;
-      const auto &material_model = simulator.get_material_model();
-      const auto material_averaging = simulator.get_parameters().material_averaging;
-      const auto &mapping = simulator.get_mapping();
-      const auto &current_linearization_point = simulator.get_current_linearization_point();
-      const auto mpi_comm = simulator.get_mpi_communicator();
-
-      active_cell_data.is_compressible = material_model.is_compressible();
+      active_cell_data.is_compressible = simulator.get_material_model().is_compressible();
       active_cell_data.pressure_scaling = simulator.get_pressure_scaling();
 
 #ifdef DEBUG
@@ -548,96 +622,27 @@ namespace aspect
       (void)matrix_free_A;
 #endif
 
-      double minimum_viscosity_local = std::numeric_limits<double>::max();
-      double maximum_viscosity_local = std::numeric_limits<double>::lowest();
-
-      const bool active_no_averaging = material_averaging == MaterialModel::MaterialAveraging::none;
-
-      // The active operator uses the original quadrature values when
-      // averaging is disabled. The multigrid levels still need the DG field.
-      if (active_no_averaging)
-        active_cell_data.viscosity.reinit(matrix_free.n_cell_batches(), quadrature_formula.size());
-
-      // Fill the DGQ0 or DGQ1 vector of viscosity values on the active mesh
       {
-        FEValues<dim> fe_values (mapping,
-                                 dof_handler.get_fe(),
-                                 quadrature_formula,
-                                 update_values   |
-                                 update_gradients |
-                                 update_quadrature_points |
-                                 update_JxW_values);
-
-        MaterialModel::MaterialModelInputs<dim> in(fe_values.n_quadrature_points, introspection.n_compositional_fields);
-        in.requested_properties = MaterialModel::MaterialProperties::viscosity;
-        MaterialModel::MaterialModelOutputs<dim> out(fe_values.n_quadrature_points, introspection.n_compositional_fields);
-
-        // This function call computes a cellwise projection of data defined at quadrature points to
-        // a vector defined by the projection DoFHandler. As an input, we must define a lambda which returns
-        // a viscosity value for each quadrature point of the given cell. The projection is then stored in
-        // the active level viscosity vector provided.
-        Utilities::project_cellwise(mapping,
-                                    dof_handler_projection,
-                                    0,
-                                    quadrature_formula,
-                                    [&](const typename DoFHandler<dim>::active_cell_iterator & cell,
-                                        const std::vector<Point<dim>> & /*q_points*/,
-                                        std::vector<double> &values) -> void
-        {
-          const typename DoFHandler<dim>::active_cell_iterator FEQ_cell(&dof_handler.get_triangulation(),
-          cell->level(),
-          cell->index(),
-          &dof_handler);
-
-          fe_values.reinit (FEQ_cell);
-          in.reinit(fe_values, FEQ_cell, introspection, current_linearization_point);
-
-          // Query the material model for the active level viscosities
-          material_model.fill_additional_material_model_inputs(in, current_linearization_point, fe_values, introspection);
-          material_model.evaluate(in, out);
-
-          // If using a cellwise average for viscosity, average the values here.
-          // When the projection is computed, this will set the viscosity exactly
-          // to this averaged value.
-          if (dof_handler_projection.get_fe().degree == 0)
-            MaterialModel::MaterialAveraging::average (material_averaging,
-            FEQ_cell,
-            quadrature_formula,
-            mapping,
-            in.requested_properties,
-            out);
-
-          if (active_no_averaging)
-            {
-              const unsigned int index = matrix_free.get_matrix_free_cell_index(cell);
-              const unsigned int lane_size = VectorizedArray<number>::size();
-              const unsigned int cell_index = index / lane_size;
-              const unsigned int lane = index % lane_size;
-
-              for (unsigned int q=0; q<values.size(); ++q)
-                active_cell_data.viscosity(cell_index, q)[lane] = out.viscosities[q];
-            }
-
-          for (unsigned int i=0; i<values.size(); ++i)
-            {
-              // Find the local max/min of the evaluated viscosities.
-              minimum_viscosity_local = std::min(minimum_viscosity_local, out.viscosities[i]);
-              maximum_viscosity_local = std::max(maximum_viscosity_local, out.viscosities[i]);
-
-              values[i] = out.viscosities[i];
-            }
-        },
-        active_viscosity_vector);
-        active_viscosity_vector.compress(VectorOperation::insert);
+        const auto unaveraged_viscosity = project_viscosity(simulator, dof_handler_projection,
+                                                            active_viscosity_vector,
+                                                            minimum_viscosity, maximum_viscosity);
+        if (unaveraged_viscosity.empty())
+          fill_projected_viscosity<typename DoFHandler<dim>::active_cell_iterator>(
+            simulator, dof_handler_projection, matrix_free, active_viscosity_vector,
+            minimum_viscosity, maximum_viscosity, active_cell_data.viscosity);
+        else
+          {
+            const unsigned int n_q_points = unaveraged_viscosity.size(1);
+            active_cell_data.viscosity.reinit(matrix_free.n_cell_batches(), n_q_points);
+            for (unsigned int cell=0; cell<matrix_free.n_cell_batches(); ++cell)
+              for (unsigned int lane=0; lane<matrix_free.n_active_entries_per_cell_batch(cell); ++lane)
+                {
+                  const auto index = matrix_free.get_cell_iterator(cell,lane)->active_cell_index();
+                  for (unsigned int q=0; q<n_q_points; ++q)
+                    active_cell_data.viscosity(cell,q)[lane] = unaveraged_viscosity(index,q);
+                }
+          }
       }
-
-      minimum_viscosity = dealii::Utilities::MPI::min(minimum_viscosity_local, mpi_comm);
-      maximum_viscosity = dealii::Utilities::MPI::max(maximum_viscosity_local, mpi_comm);
-
-      if (!active_no_averaging)
-        fill_projected_viscosity<typename DoFHandler<dim>::active_cell_iterator>(
-          simulator, dof_handler_projection, matrix_free, active_viscosity_vector,
-          minimum_viscosity, maximum_viscosity, active_cell_data.viscosity);
 
       fill_newton_and_dilation_data(simulator, matrix_free, active_cell_data);
       fill_free_surface_data(simulator, matrix_free, active_cell_data);
@@ -1502,6 +1507,11 @@ namespace aspect
   template class MatrixFreeStokesOperators::MassMatrixOperator<dim,1,GMGNumberType>; \
   template class MatrixFreeStokesOperators::MassMatrixOperator<dim,2,GMGNumberType>; \
   template struct MatrixFreeStokesOperators::OperatorCellData<dim, GMGNumberType>; \
+  template Table<2, double> MatrixFreeStokesOperators::project_viscosity<dim>( \
+                                                                               const SimulatorAccess<dim> &, \
+                                                                               const DoFHandler<dim> &, \
+                                                                               dealii::LinearAlgebra::distributed::Vector<double> &, \
+                                                                               double &, double &); \
   template void MatrixFreeStokesOperators::fill_level_cell_data<dim, GMGNumberType>( \
       const SimulatorAccess<dim> &, \
       const DoFHandler<dim> &, \
