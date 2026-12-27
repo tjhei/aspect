@@ -1,0 +1,22 @@
+
+Number of active cells: 64 (on 3 levels)
+Number of degrees of freedom: 3,041 (2,187+125+729)
+
+*** Timestep 0:  t=0 seconds, dt=0 seconds
+   Solving temperature system... 0 iterations.
+   Solving Stokes system (GMG-GC portable)... 
+     GMG coarse size A: 375, coarse size S: 27
+     GMG levels: 1 - 2 (2 levels)
+     Viscosity range: 2 - 2
+     Stokes solver (GMRES): 27+0 iterations.
+     Schur complement preconditioner: 28+0 iterations.
+     A block preconditioner: 28+0 iterations.
+
+   Postprocessing:
+     RMS, max velocity:    0.101 m/s, 0.263 m/s
+     Pressure min/avg/max: -12.17 Pa, 321.2 Pa, 483.6 Pa
+
+Termination requested by criterion: end time
+
+
+

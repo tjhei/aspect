@@ -1,0 +1,20 @@
+# Enable if: DEAL_II_VERSION_GTE_9_8_0
+# MPI: 2
+# Exercise portable Q2/Q1 operators with buoyancy varying in all three directions.
+include $ASPECT_SOURCE_DIR/tests/gmg_portable.prm
+
+set Dimension = 3
+
+subsection Boundary velocity model
+  set Zero velocity boundary indicators = left, right, front, back, bottom, top
+end
+
+subsection Initial temperature model
+  subsection Function
+    set Function expression = (1-z) - 0.1*cos(pi*x)*cos(pi*y)*sin(pi*z)
+  end
+end
+
+subsection Mesh refinement
+  set Initial global refinement = 2
+end
