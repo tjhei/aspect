@@ -1,0 +1,11 @@
+# Enable if: DEAL_II_VERSION_GTE_9_8_0
+# MPI: 2
+# Exercise cellwise viscosity on the active mesh and the multigrid levels.
+include $ASPECT_SOURCE_DIR/tests/gmg_portable.prm
+
+subsection Material model
+  subsection Simple model
+    set Reference temperature = 0.5
+    set Thermal viscosity exponent = 1
+  end
+end

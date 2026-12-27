@@ -19,7 +19,6 @@
 #include <aspect/simulator/solver/block_stokes_preconditioner.h>
 
 #include <aspect/mesh_deformation/interface.h>
-#include <aspect/material_model/simple.h>
 #if DEAL_II_VERSION_GTE(9,8,0)
 #include <aspect/simulator/solver/portable_matrix_free_operators.h>
 #endif
@@ -257,20 +256,11 @@ namespace aspect
                     !this->get_parameters().mesh_deformation_enabled,
                     ExcMessage("Portable Stokes requires a fixed mesh with no-slip walls."));
         AssertThrow(this->get_parameters().nonlinear_solver == Parameters<dim>::NonlinearSolver::single_Advection_single_Stokes &&
-                    dynamic_cast<const MaterialModel::Simple<dim> *>(&this->get_material_model()) != nullptr &&
-                    this->get_material_model().get_model_dependence().viscosity == MaterialModel::NonlinearDependence::none &&
-                    !this->get_material_model().is_compressible() && !this->get_parameters().enable_prescribed_dilation &&
-                    this->n_compositional_fields() == 0,
-                    ExcMessage("Portable Stokes requires single Advection, single Stokes and the simple material model "
-                               "with constant viscosity and no compositional fields."));
-
-        MaterialModel::MaterialModelInputs<dim> in(1,0);
-        MaterialModel::MaterialModelOutputs<dim> out(1,0);
-        in.temperature[0] = 0.;
-        in.pressure[0] = 0.;
-        this->get_material_model().evaluate(in,out);
-        minimum_viscosity = maximum_viscosity = out.viscosities[0];
-        active_cell_data = {minimum_viscosity, this->get_pressure_scaling()};
+                    !this->get_material_model().is_compressible() && !this->get_parameters().enable_prescribed_dilation,
+                    ExcMessage("Portable Stokes requires single Advection, single Stokes and an incompressible "
+                               "material model without prescribed dilation."));
+        AssertThrow(fe_projection.degree == 0,
+                    ExcMessage("Portable Stokes requires a DGQ0 viscosity projection."));
       }
     else
       {
@@ -283,11 +273,12 @@ namespace aspect
             for (auto &obj : matrix_free_objects)
               obj->update_mapping(*obj->get_mapping_info().mapping);
           }
-
-        evaluate_material_model();
-
-        correct_stokes_rhs(system_rhs);
       }
+
+    evaluate_material_model();
+
+    if constexpr (!is_portable)
+      correct_stokes_rhs(system_rhs);
   }
 
 
@@ -300,45 +291,62 @@ namespace aspect
     dealii::LinearAlgebra::distributed::Vector<double> active_viscosity_vector(dof_handler_projection.locally_owned_dofs(),
                                                                                this->get_mpi_communicator());
 
-    MatrixFreeStokesOperators::fill_active_cell_data(*this,
-                                                     dof_handler_projection,
-                                                     *stokes_matrix.get_matrix_free(),
-                                                     *Schur_complement_block_matrix.get_matrix_free(),
-                                                     *A_block_matrix.get_matrix_free(),
-                                                     active_viscosity_vector,
-                                                     active_cell_data,
-                                                     minimum_viscosity,
-                                                     maximum_viscosity);
-
-    // Store viscosity tables and other data into the active level matrix-free objects.
-    stokes_matrix.set_cell_data(active_cell_data);
-    BT_block.set_cell_data(active_cell_data);
-
-    if (this->get_parameters().n_expensive_stokes_solver_steps > 0)
+    if constexpr (is_portable)
       {
-        A_block_matrix.set_cell_data(active_cell_data);
-        Schur_complement_block_matrix.set_cell_data(active_cell_data);
+        MatrixFreeStokesOperators::project_viscosity(*this, dof_handler_projection, active_viscosity_vector,
+                                                     minimum_viscosity, maximum_viscosity);
+        AssertThrow(this->get_parameters().material_averaging != MaterialModel::MaterialAveraging::none ||
+                    minimum_viscosity == maximum_viscosity,
+                    ExcMessage("Portable Stokes requires cellwise material averaging for variable viscosity."));
       }
+    else
+      {
+        MatrixFreeStokesOperators::fill_active_cell_data(*this,
+                                                         dof_handler_projection,
+                                                         *stokes_matrix.get_matrix_free(),
+                                                         *Schur_complement_block_matrix.get_matrix_free(),
+                                                         *A_block_matrix.get_matrix_free(),
+                                                         active_viscosity_vector,
+                                                         active_cell_data,
+                                                         minimum_viscosity,
+                                                         maximum_viscosity);
 
-    level_cell_data.resize(min_level, max_level);
+        // Store viscosity tables and other data into the active level matrix-free objects.
+        stokes_matrix.set_cell_data(active_cell_data);
+        BT_block.set_cell_data(active_cell_data);
+
+        if (this->get_parameters().n_expensive_stokes_solver_steps > 0)
+          {
+            A_block_matrix.set_cell_data(active_cell_data);
+            Schur_complement_block_matrix.set_cell_data(active_cell_data);
+          }
+
+        level_cell_data.resize(min_level, max_level);
+      }
 
     MGLevelObject<dealii::LinearAlgebra::distributed::Vector<GMGNumberType>> level_viscosity_vector;
     interpolate_viscosity_to_levels(active_viscosity_vector, level_viscosity_vector);
 
     for (unsigned int level=min_level; level<=max_level; ++level)
-      {
-        MatrixFreeStokesOperators::fill_level_cell_data(*this,
-                                                        dofhandlers_projection[level],
-                                                        *mg_matrices_A_block[level].get_matrix_free(),
-                                                        level_viscosity_vector[level],
-                                                        minimum_viscosity,
-                                                        maximum_viscosity,
-                                                        level_cell_data[level]);
+      if constexpr (is_portable)
+        level_cell_data[level].reinit(*matrix_free_objects[level-min_level],
+                                      dofhandlers_projection[level],
+                                      level_viscosity_vector[level],
+                                      this->get_pressure_scaling());
+      else
+        {
+          MatrixFreeStokesOperators::fill_level_cell_data(*this,
+                                                          dofhandlers_projection[level],
+                                                          *mg_matrices_A_block[level].get_matrix_free(),
+                                                          level_viscosity_vector[level],
+                                                          minimum_viscosity,
+                                                          maximum_viscosity,
+                                                          level_cell_data[level]);
 
-        // Store viscosity tables and other data into the multigrid level matrix-free objects.
-        mg_matrices_A_block[level].set_cell_data (level_cell_data[level]);
-        mg_matrices_Schur_complement[level].set_cell_data (level_cell_data[level]);
-      }
+          // Store viscosity tables and other data into the multigrid level matrix-free objects.
+          mg_matrices_A_block[level].set_cell_data (level_cell_data[level]);
+          mg_matrices_Schur_complement[level].set_cell_data (level_cell_data[level]);
+        }
   }
 
 
@@ -1433,6 +1441,7 @@ namespace aspect
       {
         // Both blocks use the same quadrature. Share one MatrixFree per level,
         // including the finest level used by the coupled Stokes operator.
+        level_cell_data.resize(min_level, max_level);
         typename MatrixFreeType::AdditionalData additional_data;
         additional_data.mapping_update_flags = update_gradients | update_JxW_values | update_values;
         for (auto l = min_level; l <= max_level; ++l)
@@ -1442,15 +1451,15 @@ namespace aspect
             const std::vector<const AffineConstraints<double> *> constraints {&constraints_v[l], &constraints_p[l]};
             data->reinit(get_level_triangulation_mapping(l), dofs, constraints, QGauss<1>(velocity_degree+1), additional_data);
             matrix_free_objects.push_back(data);
-            mg_matrices_A_block[l].initialize(data, active_cell_data);
-            mg_matrices_Schur_complement[l].initialize(data, active_cell_data);
+            mg_matrices_A_block[l].initialize(data, level_cell_data[l]);
+            mg_matrices_Schur_complement[l].initialize(data, level_cell_data[l]);
           }
 
         const auto &active = matrix_free_objects.back();
-        stokes_matrix.initialize(active, active_cell_data);
-        BT_block.initialize(active, active_cell_data);
-        A_block_matrix.initialize(active, active_cell_data);
-        Schur_complement_block_matrix.initialize(active, active_cell_data);
+        stokes_matrix.initialize(active, level_cell_data.back());
+        BT_block.initialize(active, level_cell_data.back());
+        A_block_matrix.initialize(active, level_cell_data.back());
+        Schur_complement_block_matrix.initialize(active, level_cell_data.back());
       }
     else
       setup_host_operators();
@@ -1603,17 +1612,12 @@ namespace aspect
   std::size_t
   StokesMatrixFreeHandlerGlobalCoarseningImplementation<dim, velocity_degree, Backend>::get_cell_data_memory_consumption() const
   {
-    if constexpr (is_portable)
-      return sizeof(active_cell_data);
-    else
-      {
-        std::size_t total = active_cell_data.memory_consumption();
+    std::size_t total = active_cell_data.memory_consumption();
 
-        for (unsigned int level=level_cell_data.min_level(); level<=level_cell_data.max_level(); ++level)
-          total += level_cell_data[level].memory_consumption();
+    for (unsigned int level=level_cell_data.min_level(); level<=level_cell_data.max_level(); ++level)
+      total += level_cell_data[level].memory_consumption();
 
-        return total;
-      }
+    return total;
   }
 
 

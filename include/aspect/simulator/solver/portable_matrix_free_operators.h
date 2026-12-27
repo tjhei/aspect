@@ -29,11 +29,50 @@ namespace aspect
     using VectorType = dealii::LinearAlgebra::distributed::Vector<double, MemorySpace::Default>;
     using BlockVectorType = dealii::LinearAlgebra::distributed::BlockVector<double, MemorySpace::Default>;
 
-    // The prototype uses one constant viscosity on all levels.
+    // One DGQ0 viscosity per locally owned cell, in Portable::MatrixFree order.
     struct Coefficients
     {
-      double viscosity;
-      double pressure_scaling;
+      Kokkos::View<double *, MemorySpace::Default::kokkos_space> viscosity;
+      double pressure_scaling = 1.;
+
+      template <int dim>
+      void reinit(const Portable::MatrixFree<dim,double> &data,
+                  const DoFHandler<dim> &projection,
+                  const dealii::LinearAlgebra::distributed::Vector<double> &values,
+                  const double scaling)
+      {
+        AssertDimension(projection.get_fe().n_dofs_per_cell(), 1);
+        pressure_scaling = scaling;
+        const auto n_cells = values.locally_owned_size();
+        if (viscosity.extent(0) != n_cells)
+          viscosity = decltype(viscosity)("Stokes viscosity", n_cells);
+
+        auto host = Kokkos::create_mirror_view(viscosity);
+        unsigned int i = 0;
+        std::vector<types::global_dof_index> indices(1);
+        for (const auto &color : data.get_colored_graph())
+          for (const auto &cell : color)
+            {
+              cell->as_dof_handler_iterator(projection)->get_dof_indices(indices);
+              host(i++) = values[indices[0]];
+            }
+        AssertDimension(i, n_cells);
+        Kokkos::deep_copy(viscosity, host);
+      }
+
+      template <typename Evaluation>
+      DEAL_II_HOST_DEVICE double get_viscosity(Evaluation &fe) const
+      {
+        // The cell index is relative to the current color. Convert the
+        // padded row offset to a cell offset as in Data::local_q_point_id().
+        const auto &data = fe.get_matrix_free_data()->precomputed_data[0];
+        return viscosity(data.row_start / data.padding_length + fe.get_current_cell_index());
+      }
+
+      std::size_t memory_consumption() const
+      {
+        return sizeof(*this) + viscosity.extent(0) * sizeof(double);
+      }
     };
 
     // The A block and the scaled pressure mass matrix share the same
@@ -58,10 +97,10 @@ namespace aspect
           DEAL_II_HOST_DEVICE void operator()(Evaluation *fe, const int q) const
           {
             if constexpr (velocity)
-              fe->submit_symmetric_gradient(2.0 * coefficients.viscosity * fe->get_symmetric_gradient(q), q);
+              fe->submit_symmetric_gradient(2.0 * coefficients.get_viscosity(*fe) * fe->get_symmetric_gradient(q), q);
             else
               fe->submit_value(coefficients.pressure_scaling * coefficients.pressure_scaling
-                               / coefficients.viscosity * fe->get_value(q), q);
+                               / coefficients.get_viscosity(*fe) * fe->get_value(q), q);
           }
 
           DEAL_II_HOST_DEVICE void operator()(const typename MatrixFreeType::Data *data,
@@ -178,7 +217,7 @@ namespace aspect
               else
                 {
                   const auto strain_rate = u.get_symmetric_gradient(q);
-                  auto stress = 2.0 * coefficients.viscosity * strain_rate;
+                  auto stress = 2.0 * coefficients.get_viscosity(u) * strain_rate;
                   for (unsigned int d=0; d<dim; ++d)
                     stress[d][d] -= pressure;
                   u.submit_symmetric_gradient(stress,q);
