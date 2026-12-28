@@ -18,6 +18,7 @@
 #include <aspect/simulator/solver/stokes_matrix_free_global_coarsening.h>
 #include <aspect/simulator/solver/block_stokes_preconditioner.h>
 
+#include <aspect/geometry_model/box.h>
 #include <aspect/mesh_deformation/interface.h>
 #if DEAL_II_VERSION_GTE(9,8,0)
 #include <aspect/simulator/solver/portable_matrix_free_operators.h>
@@ -250,11 +251,21 @@ namespace aspect
   {
     if constexpr (is_portable)
       {
-        // Homogeneous no-slip walls require no correction to the right hand side.
-        AssertThrow(this->get_boundary_velocity_manager().get_zero_boundary_velocity_indicators() ==
-                    this->get_geometry_model().get_used_boundary_indicators() &&
+        // On an axis-aligned box, free slip constrains just the normal
+        // component to zero.
+        const auto &boundary_velocity = this->get_boundary_velocity_manager();
+        auto walls = boundary_velocity.get_zero_boundary_velocity_indicators();
+        const auto &prescribed = boundary_velocity.get_prescribed_boundary_velocity_indicators();
+        walls.insert(prescribed.begin(), prescribed.end());
+        if (dynamic_cast<const GeometryModel::Box<dim> *>(&this->get_geometry_model()) != nullptr)
+          {
+            const auto &free_slip = boundary_velocity.get_tangential_boundary_velocity_indicators();
+            walls.insert(free_slip.begin(), free_slip.end());
+          }
+        AssertThrow(walls == this->get_geometry_model().get_used_boundary_indicators() &&
                     !this->get_parameters().mesh_deformation_enabled,
-                    ExcMessage("Portable Stokes requires a fixed mesh with no-slip walls."));
+                    ExcMessage("Portable Stokes requires a fixed mesh with no-slip or prescribed velocity boundaries. "
+                               "Box geometries also support free-slip walls."));
         AssertThrow(this->get_parameters().nonlinear_solver == Parameters<dim>::NonlinearSolver::single_Advection_single_Stokes &&
                     !this->get_material_model().is_compressible() && !this->get_parameters().enable_prescribed_dilation,
                     ExcMessage("Portable Stokes requires single Advection, single Stokes and an incompressible "
@@ -277,7 +288,34 @@ namespace aspect
 
     evaluate_material_model();
 
-    if constexpr (!is_portable)
+    if constexpr (is_portable)
+      {
+        if (this->get_boundary_velocity_manager().get_prescribed_boundary_velocity_indicators().empty())
+          return;
+
+        // Construct the boundary values on the host using ASPECT's current constraints.
+        LinearAlgebra::BlockVector correction(this->introspection().index_sets.stokes_partitioning,
+                                              this->get_mpi_communicator());
+        IndexSet stokes_dofs(this->get_dof_handler().n_dofs());
+        stokes_dofs.add_range(0, correction.size());
+        const auto constraints = this->get_current_constraints().get_view(stokes_dofs);
+        constraints.distribute(correction);
+
+        // Portable::FEEvaluation reads Dirichlet values directly and resolves
+        // hanging nodes, so the regular Stokes kernel can compute K u_0.
+        BlockVectorType u0(2), Ku0(2);
+        stokes_matrix.initialize_dof_vector(u0);
+        stokes_matrix.initialize_dof_vector(Ku0);
+        internal::ChangeVectorTypes::copy(u0, correction);
+        stokes_matrix.vmult(Ku0, u0);
+        internal::ChangeVectorTypes::copy(correction, Ku0);
+
+        // Discard the identity rows that vmult copies from u_0.
+        constraints.set_zero(correction);
+        system_rhs.block(0) -= correction.block(0);
+        system_rhs.block(1) -= correction.block(1);
+      }
+    else
       correct_stokes_rhs(system_rhs);
   }
 
