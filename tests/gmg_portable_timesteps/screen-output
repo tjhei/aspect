@@ -1,0 +1,64 @@
+
+Number of active cells: 64 (on 4 levels)
+Number of degrees of freedom: 948 (578+81+289)
+
+*** Timestep 0:  t=0 seconds, dt=0 seconds
+   Solving temperature system... 0 iterations.
+   Solving Stokes system (GMG-GC portable)... 
+     GMG coarse size A: 50, coarse size S: 9
+     GMG levels: 1 - 3 (3 levels)
+     Viscosity range: 0.801656 - 4.97432
+     Stokes solver (GMRES): 25+0 iterations.
+     Schur complement preconditioner: 26+0 iterations.
+     A block preconditioner: 26+0 iterations.
+
+   Postprocessing:
+     RMS, max velocity:    0.272 m/s, 1 m/s
+     Pressure min/avg/max: -145.2 Pa, 582.5 Pa, 1012 Pa
+
+*** Timestep 1:  t=0.005 seconds, dt=0.005 seconds
+   Solving temperature system... 16 iterations.
+   Solving Stokes system (GMG-GC portable)... 
+     GMG coarse size A: 50, coarse size S: 9
+     GMG levels: 1 - 3 (3 levels)
+     Viscosity range: 0.832776 - 4.79303
+     Stokes solver (GMRES): 22+0 iterations.
+     Schur complement preconditioner: 23+0 iterations.
+     A block preconditioner: 23+0 iterations.
+
+   Postprocessing:
+     RMS, max velocity:    0.34 m/s, 1.5 m/s
+     Pressure min/avg/max: -202 Pa, 580.7 Pa, 1014 Pa
+
+*** Timestep 2:  t=0.01 seconds, dt=0.005 seconds
+   Solving temperature system... 12 iterations.
+   Solving Stokes system (GMG-GC portable)... 
+     GMG coarse size A: 50, coarse size S: 9
+     GMG levels: 1 - 3 (3 levels)
+     Viscosity range: 0.86142 - 4.63023
+     Stokes solver (GMRES): 19+0 iterations.
+     Schur complement preconditioner: 20+0 iterations.
+     A block preconditioner: 20+0 iterations.
+
+   Postprocessing:
+     RMS, max velocity:    0.436 m/s, 2 m/s
+     Pressure min/avg/max: -255 Pa, 578.9 Pa, 1014 Pa
+
+*** Timestep 3:  t=0.015 seconds, dt=0.005 seconds
+   Solving temperature system... 12 iterations.
+   Solving Stokes system (GMG-GC portable)... 
+     GMG coarse size A: 50, coarse size S: 9
+     GMG levels: 1 - 3 (3 levels)
+     Viscosity range: 0.887782 - 4.48622
+     Stokes solver (GMRES): 18+0 iterations.
+     Schur complement preconditioner: 19+0 iterations.
+     A block preconditioner: 19+0 iterations.
+
+   Postprocessing:
+     RMS, max velocity:    0.545 m/s, 2.5 m/s
+     Pressure min/avg/max: -304.9 Pa, 577.3 Pa, 1015 Pa
+
+Termination requested by criterion: end time
+
+
+

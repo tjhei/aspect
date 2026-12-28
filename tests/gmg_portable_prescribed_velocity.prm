@@ -1,0 +1,12 @@
+# Enable if: DEAL_II_VERSION_GTE_9_8_0
+# MPI: 2
+# Drive the top wall on both the uniform and locally refined meshes.
+include $ASPECT_SOURCE_DIR/tests/gmg_portable_free_slip.prm
+
+subsection Boundary velocity model
+  set Tangential velocity boundary indicators = left, right, bottom
+  set Prescribed velocity boundary indicators = top: function
+  subsection Function
+    set Function expression = 4*x*(1-x); 0
+  end
+end

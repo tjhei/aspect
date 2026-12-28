@@ -1,0 +1,19 @@
+# Enable if: DEAL_II_VERSION_GTE_9_8_0
+# MPI: 2
+# Reuse the hierarchy as temperature changes the viscosity and the lid accelerates.
+include $ASPECT_SOURCE_DIR/tests/gmg_portable_dg0.prm
+
+set End time = 0.015
+set Maximum time step = 0.005
+
+subsection Mesh refinement
+  set Time steps between mesh refinement = 0
+end
+
+subsection Boundary velocity model
+  set Zero velocity boundary indicators = left, right, bottom
+  set Prescribed velocity boundary indicators = top: function
+  subsection Function
+    set Function expression = 4*x*(1-x)*(1+100*t); 0
+  end
+end
