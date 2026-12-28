@@ -1,0 +1,10 @@
+# Enable if: DEAL_II_VERSION_GTE_9_8_0
+# MPI: 2
+# Switch to FGMRES with inner velocity and Schur complement solves.
+include $ASPECT_SOURCE_DIR/tests/gmg_portable_dg0.prm
+
+subsection Solver parameters
+  subsection Stokes solver parameters
+    set Number of cheap Stokes solver steps = 3
+  end
+end
